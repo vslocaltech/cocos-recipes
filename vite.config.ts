@@ -5,7 +5,10 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    host: process.env.TAURI_DEV_HOST || false
+    host: process.env.TAURI_DEV_HOST || false,
+    watch: {
+      ignored: ['**/src-tauri/**']
+    }
   },
   build: {
     target: 'es2021',

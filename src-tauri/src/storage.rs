@@ -392,7 +392,7 @@ pub fn default_seed_data() -> AppData {
     };
 
     AppData {
-        schema_version: 1,
+        schema_version: 2,
         settings: AppSettings {
             currency_symbol: "$".into(),
             hourly_labor_rate: 6000.0,
@@ -400,8 +400,14 @@ pub fn default_seed_data() -> AppData {
             default_pricing_mode: PricingMode::MarginPercent,
             default_pricing_value: 55.0,
             round_to: 100.0,
+            theme_id: "pastel".into(),
+            brand_name: "coco´s recipes".into(),
+            brand_subtitle: "tus recetas y costos ♡".into(),
         },
         pantry,
         recipes: vec![cookies, buttercream],
+        orders: vec![],
+        shopping_checked: vec![],
+        manual_shopping: vec![],
     }
 }

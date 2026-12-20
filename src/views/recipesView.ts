@@ -5,7 +5,8 @@ import {
   escapeHtml,
   formatCurrency,
   formatQuantity,
-  hapticTap
+  hapticTap,
+  todayIso
 } from '../types';
 import { calculateClientMirror } from '../api/bridge';
 
@@ -18,6 +19,7 @@ export interface RecipesContext {
   onNewRecipe: () => void;
   onImportRecipe: () => void;
   onQuickCalc: () => void;
+  onGoToOrders: () => void;
   onOpenRecipe: (id: string) => void;
   onOpenCooking: (id: string) => void;
   onEditRecipe: (recipe: Recipe) => void;
@@ -99,34 +101,61 @@ export function renderRecipesView(ctx: RecipesContext): string {
           })
           .join('');
 
+  const today = todayIso();
+  const [ty, tm, td] = today.split('-').map(Number);
+  const tmrDate = new Date(ty, tm - 1, td + 1);
+  const tomorrow = `${tmrDate.getFullYear()}-${String(tmrDate.getMonth() + 1).padStart(2, '0')}-${String(tmrDate.getDate()).padStart(2, '0')}`;
+  const urgentOrders = (data.orders ?? []).filter(
+    (o) =>
+      o.status !== 'delivered' &&
+      o.status !== 'cancelled' &&
+      (o.delivery_date === today || o.delivery_date === tomorrow)
+  );
+  const urgentBannerHtml =
+    urgentOrders.length > 0
+      ? (() => {
+          const first = urgentOrders[0];
+          const when = first.delivery_date === today ? 'Hoy' : 'Mañana';
+          const label =
+            urgentOrders.length === 1
+              ? `${when}: ${first.customer_name}${first.items[0] ? ` · ${first.items[0].recipe_name}` : ''}`
+              : `${when} y mañana: ${urgentOrders.length} entregas pendientes`;
+          return `
+            <button type="button" class="urgent-delivery-banner" id="home-urgent-orders">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📅 <strong>${escapeHtml(label)}</strong></span>
+              <span style="flex-shrink:0;color:var(--pink-deep);font-weight:800;">Ver ›</span>
+            </button>
+          `;
+        })()
+      : '';
+
   return `
+    ${urgentBannerHtml}
     <section class="home-actions" aria-label="Acciones rápidas">
       <button type="button" class="home-action-card home-action-primary" id="home-new-recipe">
-        <span style="font-size:20px;">＋</span>
+        <span style="font-size:18px;">＋</span>
         <span>Nueva receta</span>
       </button>
       <button type="button" class="home-action-card home-action-import" id="home-import-recipe">
-        <span style="font-size:19px;">✨</span>
-        <span>Importar receta</span>
+        <span style="font-size:17px;">✨</span>
+        <span>Importar</span>
       </button>
       <button type="button" class="home-action-card home-action-calc" id="home-quick-calc">
-        <span style="display:flex;align-items:center;gap:10px;">
-          <span style="font-size:20px;">🧮</span>
-          <span>
-            <strong style="display:block;font-size:14.5px;">Calculadora rápida</strong>
-            <small style="color:var(--choco-light);font-weight:600;">Sacá un costo al paso sin armar pasos</small>
-          </span>
+        <span style="display:flex;align-items:center;gap:8px;">
+          <span style="font-size:17px;">🧮</span>
+          <strong style="font-size:13.5px;">Calculadora rápida</strong>
+          <small style="color:var(--choco-light);font-weight:600;font-size:12px;">· costo al paso</small>
         </span>
-        <span style="font-size:20px;color:var(--pink-deep);">›</span>
+        <span style="font-size:18px;color:var(--pink-deep);">›</span>
       </button>
     </section>
 
-    <section style="display:flex;flex-direction:column;gap:10px;">
+    <section style="display:flex;flex-direction:column;gap:8px;">
       <input type="search" class="input" id="rec-search" placeholder="🔍 Buscar receta..." value="${escapeHtml(search)}" />
       <div class="pill-row">${pills}</div>
     </section>
 
-    <section style="display:flex;flex-direction:column;gap:12px;">
+    <section style="display:flex;flex-direction:column;gap:10px;">
       ${cards}
     </section>
   `;
@@ -144,6 +173,10 @@ export function bindRecipesEvents(container: HTMLElement, ctx: RecipesContext): 
   container.querySelector('#home-quick-calc')?.addEventListener('click', () => {
     hapticTap();
     ctx.onQuickCalc();
+  });
+  container.querySelector('#home-urgent-orders')?.addEventListener('click', () => {
+    hapticTap();
+    ctx.onGoToOrders();
   });
 
   const searchEl = container.querySelector<HTMLInputElement>('#rec-search');

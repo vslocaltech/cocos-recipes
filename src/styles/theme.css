@@ -1,9 +1,9 @@
 /* ==========================================================================
-   coco´s recipes — Design Tokens (estética Coco's Bakery · alta legibilidad)
-   Cumple contraste >= 4.5:1 (Android Accessibility) y objetivos táctiles 48px.
+   coco´s recipes — Design Tokens & 5 Paletas Temáticas (WCAG AA >= 4.5:1)
    ========================================================================== */
 
-:root {
+:root,
+:root[data-theme='pastel'] {
   --cream-base: #FFF9F5;
   --cream-card: #FFFFFF;
   --cream-tint: #FFF3EC;
@@ -25,11 +25,24 @@
   --choco-rich: #3D2319;
   --choco-soft: #593B2F;
   --choco-light: #6E4E42;
-  --choco-border: rgba(61, 35, 25, 0.1);
+  --choco-border: rgba(61, 35, 25, 0.11);
 
   --danger-bg: #FEECEB;
   --danger-text: #B71C1C;
   --danger-border: #F8BBD0;
+
+  --header-stripe-a: rgba(255, 249, 245, 0.96);
+  --header-stripe-b: rgba(252, 232, 235, 0.48);
+  --nav-bg: rgba(255, 249, 245, 0.97);
+  --sticky-strip-bg: rgba(255, 250, 247, 0.96);
+  --hero-bg: linear-gradient(155deg, #FFFFFF 0%, #FFF7F9 55%, #FDF9ED 100%);
+  --dock-bg: linear-gradient(160deg, #FFFFFF 0%, #FFF7F9 55%, #FDF8EB 100%);
+  --big-price-bg: linear-gradient(135deg, #FCE8EB, #FFF4F6);
+  --radial-face-bg: #FFFDFB;
+  --radial-center-bg: #FFF6F8;
+  --radial-track-color: rgba(61, 35, 25, 0.08);
+  --body-glow-a: rgba(247, 198, 208, 0.28);
+  --body-glow-b: rgba(227, 245, 240, 0.3);
 
   --font-serif: 'Cormorant Garamond', Georgia, serif;
   --font-sans: 'Nunito Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -52,6 +65,165 @@
   --nav-height: 74px;
 }
 
+/* Tema 2: Crema Clásico (Vainilla tibia y caramelo) */
+:root[data-theme='cream'] {
+  --cream-base: #FDF8F0;
+  --cream-card: #FFFFFF;
+  --cream-tint: #F7EFE2;
+  --cream-soft: #EFE1CA;
+
+  --pink-pastel: #F8EBDC;
+  --pink-blush: #E8C7A1;
+  --pink-accent: #C78242;
+  --pink-deep: #96521A;
+
+  --gold-shimmer: #FBF1D0;
+  --gold-accent: #D4A437;
+  --gold-dark: #75530C;
+
+  --mint-soft: #E7F3EC;
+  --mint-accent: #7EB899;
+  --mint-deep: #1E5E43;
+
+  --choco-rich: #362214;
+  --choco-soft: #563B27;
+  --choco-light: #6E513A;
+  --choco-border: rgba(54, 34, 20, 0.12);
+
+  --header-stripe-a: rgba(253, 248, 240, 0.96);
+  --header-stripe-b: rgba(245, 231, 207, 0.55);
+  --nav-bg: rgba(253, 248, 240, 0.97);
+  --sticky-strip-bg: rgba(253, 248, 240, 0.96);
+  --hero-bg: linear-gradient(155deg, #FFFFFF 0%, #FDF6EC 55%, #FBF3DF 100%);
+  --dock-bg: linear-gradient(160deg, #FFFFFF 0%, #FDF7ED 55%, #FAF1DA 100%);
+  --big-price-bg: linear-gradient(135deg, #F8EBDC, #FDF6EE);
+  --radial-face-bg: #FFFDF9;
+  --radial-center-bg: #FAF2E6;
+  --body-glow-a: rgba(232, 199, 161, 0.28);
+  --body-glow-b: rgba(251, 241, 208, 0.42);
+}
+
+/* Tema 3: Chocolate & Oro (Modo oscuro cálido pastelero) */
+:root[data-theme='chocolate'] {
+  --cream-base: #1C120E;
+  --cream-card: #291B15;
+  --cream-tint: #35231B;
+  --cream-soft: #432D23;
+
+  --pink-pastel: #42252C;
+  --pink-blush: #73404D;
+  --pink-accent: #E2889F;
+  --pink-deep: #F3A6BA;
+
+  --gold-shimmer: #433417;
+  --gold-accent: #E2BD52;
+  --gold-dark: #F5DC8E;
+
+  --mint-soft: #1C3A32;
+  --mint-accent: #52A890;
+  --mint-deep: #8FE0C9;
+
+  --choco-rich: #FAF1EB;
+  --choco-soft: #E5D4C9;
+  --choco-light: #C6AEA0;
+  --choco-border: rgba(250, 241, 235, 0.14);
+
+  --danger-bg: #461E1E;
+  --danger-text: #FFB8B8;
+  --danger-border: #7A3232;
+
+  --header-stripe-a: rgba(28, 18, 14, 0.96);
+  --header-stripe-b: rgba(53, 35, 27, 0.72);
+  --nav-bg: rgba(28, 18, 14, 0.96);
+  --sticky-strip-bg: rgba(34, 22, 17, 0.96);
+  --hero-bg: linear-gradient(155deg, #2D1E17 0%, #37231C 58%, #342916 100%);
+  --dock-bg: linear-gradient(160deg, #2B1C16 0%, #34221B 60%, #332815 100%);
+  --big-price-bg: linear-gradient(135deg, #3D2229, #2E1D19);
+  --radial-face-bg: #261913;
+  --radial-center-bg: #34211B;
+  --radial-track-color: rgba(250, 241, 235, 0.14);
+  --body-glow-a: rgba(226, 189, 82, 0.08);
+  --body-glow-b: rgba(226, 136, 159, 0.08);
+  --shadow-xs: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+/* Tema 4: Menta Vintage */
+:root[data-theme='mint'] {
+  --cream-base: #F4FAF8;
+  --cream-card: #FFFFFF;
+  --cream-tint: #E7F3EE;
+  --cream-soft: #D6EBE3;
+
+  --pink-pastel: #DDF2EB;
+  --pink-blush: #9CD4C2;
+  --pink-accent: #3C947E;
+  --pink-deep: #1E6353;
+
+  --gold-shimmer: #FDF4D8;
+  --gold-accent: #CFA434;
+  --gold-dark: #75560E;
+
+  --mint-soft: #E0F5EE;
+  --mint-accent: #6EC2A9;
+  --mint-deep: #175446;
+
+  --choco-rich: #1D352E;
+  --choco-soft: #355249;
+  --choco-light: #4D6A61;
+  --choco-border: rgba(29, 53, 46, 0.11);
+
+  --header-stripe-a: rgba(244, 250, 248, 0.96);
+  --header-stripe-b: rgba(221, 242, 235, 0.56);
+  --nav-bg: rgba(244, 250, 248, 0.97);
+  --sticky-strip-bg: rgba(244, 250, 248, 0.96);
+  --hero-bg: linear-gradient(155deg, #FFFFFF 0%, #F1FAF6 55%, #FDF9EC 100%);
+  --dock-bg: linear-gradient(160deg, #FFFFFF 0%, #F2FAF7 55%, #FCF7E8 100%);
+  --big-price-bg: linear-gradient(135deg, #DDF2EB, #F2FAF7);
+  --radial-face-bg: #FBFFFD;
+  --radial-center-bg: #ECF8F4;
+  --body-glow-a: rgba(156, 212, 194, 0.28);
+  --body-glow-b: rgba(253, 244, 216, 0.4);
+}
+
+/* Tema 5: Lavanda Dulce */
+:root[data-theme='lavender'] {
+  --cream-base: #F9F6FC;
+  --cream-card: #FFFFFF;
+  --cream-tint: #F1EAF8;
+  --cream-soft: #E5D9F2;
+
+  --pink-pastel: #EFE4F7;
+  --pink-blush: #D4B8EB;
+  --pink-accent: #A06CB5;
+  --pink-deep: #723B87;
+
+  --gold-shimmer: #FDF4D8;
+  --gold-accent: #CFA43B;
+  --gold-dark: #75560E;
+
+  --mint-soft: #E3F5F0;
+  --mint-accent: #87C7B5;
+  --mint-deep: #1E6353;
+
+  --choco-rich: #311F38;
+  --choco-soft: #4F3A59;
+  --choco-light: #695273;
+  --choco-border: rgba(49, 31, 56, 0.11);
+
+  --header-stripe-a: rgba(249, 246, 252, 0.96);
+  --header-stripe-b: rgba(239, 228, 247, 0.56);
+  --nav-bg: rgba(249, 246, 252, 0.97);
+  --sticky-strip-bg: rgba(249, 246, 252, 0.96);
+  --hero-bg: linear-gradient(155deg, #FFFFFF 0%, #F7F1FC 55%, #FDF9EC 100%);
+  --dock-bg: linear-gradient(160deg, #FFFFFF 0%, #F6F0FB 55%, #FCF7E8 100%);
+  --big-price-bg: linear-gradient(135deg, #EFE4F7, #FAF5FD);
+  --radial-face-bg: #FDFBFF;
+  --radial-center-bg: #F5EEFA;
+  --body-glow-a: rgba(212, 184, 235, 0.28);
+  --body-glow-b: rgba(253, 244, 216, 0.35);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -69,8 +241,8 @@ body {
   line-height: 1.5;
   overflow-x: clip;
   background-image:
-    radial-gradient(circle at 12% 8%, rgba(247, 198, 208, 0.28) 0%, transparent 44%),
-    radial-gradient(circle at 90% 82%, rgba(227, 245, 240, 0.3) 0%, transparent 46%);
+    radial-gradient(circle at 12% 8%, var(--body-glow-a) 0%, transparent 44%),
+    radial-gradient(circle at 90% 82%, var(--body-glow-b) 0%, transparent 46%);
   background-attachment: fixed;
 }
 

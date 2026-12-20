@@ -11,8 +11,11 @@ import './styles/theme.css';
 import './styles/app.css';
 
 import { api, calculateClientMirror, isTauriRuntime } from './api/bridge';
+import { applyTheme } from './themes';
 import {
   type AppData,
+  type Order,
+  type OrderStatus,
   type Recipe,
   type RecipeCostBreakdown,
   escapeHtml,
@@ -29,12 +32,20 @@ import {
 } from './views/calculatorView';
 import { openCookingMode } from './views/cookingModeView';
 import { openImportRecipeSheet } from './views/importRecipeModal';
+import {
+  type OrdersFilter,
+  type OrdersSubTab,
+  type ShoppingScope,
+  bindOrdersEvents,
+  openOrderEditorSheet,
+  renderOrdersView
+} from './views/ordersView';
 import { bindPantryEvents, renderPantryView } from './views/pantryView';
 import { createEmptyRecipe, openRecipeEditorSheet } from './views/recipeEditorModal';
 import { bindRecipesEvents, renderRecipesView } from './views/recipesView';
 import { bindSettingsEvents, renderSettingsView } from './views/settingsView';
 
-type MainTab = 'recipes' | 'pantry' | 'settings';
+type MainTab = 'recipes' | 'pantry' | 'orders' | 'settings';
 
 const state: {
   tab: MainTab;
@@ -47,6 +58,12 @@ const state: {
   recipeFilter: string;
   pantrySearch: string;
   pantryCategory: string;
+  pantryQuickEdit: boolean;
+  ordersSubTab: OrdersSubTab;
+  ordersMonthKey: string;
+  ordersFilter: OrdersFilter;
+  shoppingScope: ShoppingScope;
+  selectedOrderIds: string[];
   justSaved: boolean;
 } = {
   tab: 'recipes',
@@ -59,6 +76,12 @@ const state: {
   recipeFilter: 'Todas',
   pantrySearch: '',
   pantryCategory: 'Todos',
+  pantryQuickEdit: false,
+  ordersSubTab: 'agenda',
+  ordersMonthKey: todayIso().slice(0, 7),
+  ordersFilter: 'active',
+  shoppingScope: 'active',
+  selectedOrderIds: [],
   justSaved: false
 };
 
@@ -93,13 +116,48 @@ function showSheet(html: string, bind: (root: HTMLElement, close: () => void) =>
     panel.innerHTML = `<div class="sheet-handle"></div>${html}`;
   }
   backdrop.appendChild(panel);
-  const close = () => backdrop.remove();
+  document.body.classList.add('sheet-open');
+  const close = () => {
+    backdrop.remove();
+    if (!document.querySelector('.sheet-backdrop')) {
+      document.body.classList.remove('sheet-open');
+    }
+  };
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
   });
   bind(panel, close);
   panel.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', close));
   document.body.appendChild(backdrop);
+}
+
+function askConfirm(opts: {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: () => void | Promise<void>;
+}): void {
+  showSheet(
+    `
+      <div class="sheet-header">
+        <h3>${escapeHtml(opts.title)}</h3>
+        <button type="button" class="btn btn-soft btn-icon" data-close>✕</button>
+      </div>
+      <p class="helper-text" style="font-size:14px;color:var(--choco-soft);">${escapeHtml(opts.message)}</p>
+      <div class="grid-2" style="margin-top:4px;">
+        <button type="button" class="btn btn-soft" data-close>Cancelar</button>
+        <button type="button" class="btn ${opts.danger === false ? 'btn-pink' : 'btn-danger'}" id="cf-ok">${escapeHtml(opts.confirmLabel)}</button>
+      </div>
+    `,
+    (root, close) => {
+      root.querySelector('#cf-ok')?.addEventListener('click', async () => {
+        hapticTap();
+        close();
+        await opts.onConfirm();
+      });
+    }
+  );
 }
 
 function getOpenRecipe(): Recipe | null {
@@ -142,7 +200,7 @@ function copySummary(recipe: Recipe, b: RecipeCostBreakdown): void {
     `Precio sugerido: ${formatCurrency(b.suggested_unit_price, sym)} c/u · Tanda: ${formatCurrency(b.suggested_batch_price, sym)}`,
     `Ganancia neta: ${formatCurrency(b.net_profit_batch, sym)}`
   ];
-  navigator.clipboard?.writeText(lines.join('\n')).then(
+  api.writeClipboardText(lines.join('\n')).then(
     () => showToast('📋 Presupuesto copiado para WhatsApp'),
     () => showToast('No se pudo copiar al portapapeles')
   );
@@ -202,6 +260,21 @@ function render(): void {
       onOpenCookingMode: () => {
         openCookingMode(state.data!, openRecipe, state.scaleFactor, () => {}, showToast);
       },
+      onScheduleAsOrder: () => {
+        openOrderEditorSheet(
+          state.data!,
+          null,
+          async (order) => {
+            state.data = await api.upsertOrder(order);
+            state.ordersMonthKey = order.delivery_date.slice(0, 7) || state.ordersMonthKey;
+            showToast('📅 Pedido agendado');
+            render();
+          },
+          null,
+          showSheet,
+          { recipeId: openRecipe.id, scaleFactor: state.scaleFactor }
+        );
+      },
       onCopySummary: () => copySummary(openRecipe, state.breakdown!),
       onEditDetails: () => {
         openRecipeEditorSheet(
@@ -224,11 +297,17 @@ function render(): void {
         await refreshAndRender();
       },
       onDelete: async () => {
-        if (!window.confirm(`¿Borrar "${openRecipe.name}"?`)) return;
-        state.data = await api.deleteRecipe(openRecipe.id);
-        state.openRecipeId = null;
-        showToast('Receta borrada');
-        render();
+        askConfirm({
+          title: 'Borrar receta',
+          message: `¿Querés borrar "${openRecipe.name}"? Esta acción no se puede deshacer.`,
+          confirmLabel: 'Sí, borrar',
+          onConfirm: async () => {
+            state.data = await api.deleteRecipe(openRecipe.id);
+            state.openRecipeId = null;
+            showToast('Receta borrada');
+            render();
+          }
+        });
       },
       onShowSheet: showSheet
     };
@@ -295,6 +374,7 @@ function render(): void {
       onNewRecipe: () => {},
       onImportRecipe: () => {},
       onQuickCalc: () => {},
+      onGoToOrders: () => {},
       onOpenRecipe: () => {},
       onOpenCooking: () => {},
       onEditRecipe: () => {},
@@ -308,32 +388,70 @@ function render(): void {
       data: state.data,
       search: state.pantrySearch,
       category: state.pantryCategory,
+      quickEditMode: state.pantryQuickEdit,
       onSearch: () => {},
       onCategory: () => {},
+      onToggleQuickEdit: () => {},
       onSaveItem: () => {},
+      onSaveBatchPrices: async () => {},
       onDeleteItem: () => {},
       onShowSheet: showSheet
+    });
+  } else if (state.tab === 'orders') {
+    mainHtml = renderOrdersView({
+      data: state.data,
+      subTab: state.ordersSubTab,
+      monthKey: state.ordersMonthKey,
+      filter: state.ordersFilter,
+      shoppingScope: state.shoppingScope,
+      selectedOrderIds: state.selectedOrderIds,
+      onChangeSubTab: () => {},
+      onChangeMonth: () => {},
+      onChangeFilter: () => {},
+      onChangeShoppingScope: () => {},
+      onToggleSelectedOrder: () => {},
+      onSaveOrder: async () => {},
+      onDeleteOrder: async () => {},
+      onChangeStatus: async () => {},
+      onToggleShoppingItem: async () => {},
+      onClearShoppingChecks: async () => {},
+      onAddManualShoppingItem: async () => {},
+      onToggleManualShoppingItem: async () => {},
+      onDeleteManualShoppingItem: async () => {},
+      onCookOrderRecipe: () => {},
+      onCopyShoppingList: () => {},
+      onShowSheet: showSheet,
+      onToast: showToast
     });
   } else {
     mainHtml = renderSettingsView({
       data: state.data,
       onSaveSettings: () => {},
+      onSelectTheme: () => {},
       onExportBackup: () => {},
+      onCopyBackup: () => {},
       onImportBackup: () => {},
+      onPasteBackup: () => {},
       onResetSamples: () => {}
     });
   }
+
+  const brandName = state.data.settings.brand_name || 'coco´s recipes';
+  const brandSub = state.data.settings.brand_subtitle ?? 'tus recetas y costos ♡';
+  const activeOrdersBadge = state.data.orders.filter(
+    (o) => o.status !== 'delivered' && o.status !== 'cancelled'
+  ).length;
 
   root.innerHTML = `
     <div class="app-shell">
       <header class="app-header">
         <div class="brand-row">
           <div class="brand-avatar">
-            <img src="/app-icon.png" alt="coco´s recipes" />
+            <img src="/app-icon.png" alt="${escapeHtml(brandName)}" />
           </div>
           <div>
-            <div class="brand-title">coco´s recipes</div>
-            <div class="brand-sub">tus recetas y costos ♡</div>
+            <div class="brand-title">${escapeHtml(brandName)}</div>
+            <div class="brand-sub">${escapeHtml(brandSub)}</div>
           </div>
         </div>
       </header>
@@ -345,7 +463,12 @@ function render(): void {
           <span class="nav-icon">📖</span><span>Recetas</span>
         </button>
         <button type="button" class="nav-item ${state.tab === 'pantry' ? 'active' : ''}" data-tab="pantry">
-          <span class="nav-icon">🧺</span><span>Mis Precios</span>
+          <span class="nav-icon">🧺</span><span>Precios</span>
+        </button>
+        <button type="button" class="nav-item ${state.tab === 'orders' ? 'active' : ''}" data-tab="orders">
+          <span class="nav-icon" style="position:relative;">📅${
+            activeOrdersBadge > 0 ? `<span class="nav-badge">${activeOrdersBadge}</span>` : ''
+          }</span><span>Pedidos</span>
         </button>
         <button type="button" class="nav-item ${state.tab === 'settings' ? 'active' : ''}" data-tab="settings">
           <span class="nav-icon">⚙️</span><span>Ajustes</span>
@@ -430,6 +553,11 @@ function render(): void {
         }
         await refreshAndRender();
       },
+      onGoToOrders: () => {
+        state.tab = 'orders';
+        state.ordersSubTab = 'agenda';
+        render();
+      },
       onOpenRecipe: (id) => {
         state.openRecipeId = id;
         state.recipeSubTab = 'ingredients';
@@ -458,11 +586,17 @@ function render(): void {
         render();
       },
       onDeleteRecipe: async (recipe, usedByCount) => {
-        const extra = usedByCount > 0 ? `\nSe usa como base en ${usedByCount} receta(s).` : '';
-        if (!window.confirm(`¿Borrar "${recipe.name}"?${extra}`)) return;
-        state.data = await api.deleteRecipe(recipe.id);
-        showToast('Receta borrada');
-        render();
+        const extra = usedByCount > 0 ? ` Se usa como base en ${usedByCount} receta(s).` : '';
+        askConfirm({
+          title: 'Borrar receta',
+          message: `¿Querés borrar "${recipe.name}"?${extra}`,
+          confirmLabel: 'Sí, borrar',
+          onConfirm: async () => {
+            state.data = await api.deleteRecipe(recipe.id);
+            showToast('Receta borrada');
+            render();
+          }
+        });
       },
       onToggleFavorite: async (recipe) => {
         state.data = await api.upsertRecipe({ ...recipe, favorite: !recipe.favorite, updated_at: todayIso() });
@@ -475,6 +609,7 @@ function render(): void {
       data: state.data,
       search: state.pantrySearch,
       category: state.pantryCategory,
+      quickEditMode: state.pantryQuickEdit,
       onSearch: (q) => {
         state.pantrySearch = q;
         render();
@@ -488,6 +623,10 @@ function render(): void {
         state.pantryCategory = cat;
         render();
       },
+      onToggleQuickEdit: (enabled) => {
+        state.pantryQuickEdit = enabled;
+        render();
+      },
       onSaveItem: async (item, affected) => {
         state.data = await api.upsertPantryItem(item);
         showToast(
@@ -497,46 +636,250 @@ function render(): void {
         );
         render();
       },
-      onDeleteItem: async (id) => {
-        if (!window.confirm('¿Borrar este ingrediente de Mis Precios?')) return;
-        state.data = await api.deletePantryItem(id);
-        showToast('Ingrediente borrado');
+      onSaveBatchPrices: async (updatedItems) => {
+        if (updatedItems.length > 0) {
+          state.data = await api.upsertPantryItemsBatch(updatedItems);
+          showToast(`✨ ${updatedItems.length} precio${updatedItems.length === 1 ? '' : 's'} actualizado${updatedItems.length === 1 ? '' : 's'}`);
+        } else {
+          showToast('Sin cambios');
+        }
+        state.pantryQuickEdit = false;
         render();
       },
+      onDeleteItem: async (id) => {
+        const found = state.data!.pantry.find((p) => p.id === id);
+        askConfirm({
+          title: 'Borrar ingrediente',
+          message: `¿Querés borrar "${found?.name ?? 'este ingrediente'}" de Mis Precios?`,
+          confirmLabel: 'Sí, borrar',
+          onConfirm: async () => {
+            state.data = await api.deletePantryItem(id);
+            showToast('Ingrediente borrado');
+            render();
+          }
+        });
+      },
       onShowSheet: showSheet
+    });
+  } else if (state.tab === 'orders') {
+    bindOrdersEvents(mainEl, {
+      data: state.data,
+      subTab: state.ordersSubTab,
+      monthKey: state.ordersMonthKey,
+      filter: state.ordersFilter,
+      shoppingScope: state.shoppingScope,
+      selectedOrderIds: state.selectedOrderIds,
+      onChangeSubTab: (t) => {
+        state.ordersSubTab = t;
+        render();
+      },
+      onChangeMonth: (m) => {
+        state.ordersMonthKey = m;
+        render();
+      },
+      onChangeFilter: (f) => {
+        state.ordersFilter = f;
+        render();
+      },
+      onChangeShoppingScope: (scope) => {
+        state.shoppingScope = scope;
+        if (scope === 'custom' && state.selectedOrderIds.length === 0) {
+          state.selectedOrderIds = state.data!.orders
+            .filter((o) => o.status !== 'delivered' && o.status !== 'cancelled')
+            .map((o) => o.id);
+        }
+        render();
+      },
+      onToggleSelectedOrder: (orderId) => {
+        const idx = state.selectedOrderIds.indexOf(orderId);
+        if (idx >= 0) state.selectedOrderIds.splice(idx, 1);
+        else state.selectedOrderIds.push(orderId);
+        render();
+      },
+      onSaveOrder: async (order: Order) => {
+        state.data = await api.upsertOrder(order);
+        state.ordersMonthKey = order.delivery_date.slice(0, 7) || state.ordersMonthKey;
+        showToast('✓ Pedido guardado');
+        render();
+      },
+      onDeleteOrder: async (id: string) => {
+        const found = state.data!.orders.find((o) => o.id === id);
+        askConfirm({
+          title: 'Borrar pedido',
+          message: `¿Querés borrar el pedido de ${found?.customer_name ?? 'este cliente'}?`,
+          confirmLabel: 'Sí, borrar',
+          onConfirm: async () => {
+            state.data = await api.deleteOrder(id);
+            state.selectedOrderIds = state.selectedOrderIds.filter((x) => x !== id);
+            showToast('Pedido borrado');
+            render();
+          }
+        });
+      },
+      onChangeStatus: async (id: string, status: OrderStatus) => {
+        state.data = await api.updateOrderStatus(id, status);
+        showToast('✓ Estado actualizado');
+        render();
+      },
+      onToggleShoppingItem: async (key: string) => {
+        state.data = await api.toggleShoppingItem(key);
+        render();
+      },
+      onClearShoppingChecks: async () => {
+        state.data = await api.clearShoppingChecks();
+        showToast('Lista reiniciada');
+        render();
+      },
+      onAddManualShoppingItem: async (name: string) => {
+        try {
+          state.data = await api.addManualShoppingItem(name);
+          render();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+      onToggleManualShoppingItem: async (id: string) => {
+        state.data = await api.toggleManualShoppingItem(id);
+        render();
+      },
+      onDeleteManualShoppingItem: async (id: string) => {
+        state.data = await api.deleteManualShoppingItem(id);
+        render();
+      },
+      onCookOrderRecipe: (recipeId: string, scaleFactor: number) => {
+        const r = state.data!.recipes.find((x) => x.id === recipeId);
+        if (!r) {
+          showToast('Esa receta ya no está en tu recetario');
+          return;
+        }
+        openCookingMode(state.data!, r, Math.max(0.1, scaleFactor), () => {}, showToast);
+      },
+      onCopyShoppingList: (text: string) => {
+        api.writeClipboardText(text).then(
+          () => showToast('📋 Lista de compras copiada'),
+          () => showToast('No se pudo copiar al portapapeles')
+        );
+      },
+      onShowSheet: showSheet,
+      onToast: showToast
     });
   } else {
     bindSettingsEvents(mainEl, {
       data: state.data,
       onSaveSettings: async (settings) => {
         state.data = await api.saveSettings(settings);
+        applyTheme(state.data.settings.theme_id);
         showToast('✓ Preferencias guardadas');
+        render();
+      },
+      onSelectTheme: async (themeId) => {
+        applyTheme(themeId);
+        const next = { ...state.data!.settings, theme_id: themeId };
+        state.data = await api.saveSettings(next);
         render();
       },
       onExportBackup: async () => {
         const json = await api.exportBackupJson();
+        const fileName = `cocos-recipes-copia-${todayIso()}.json`;
+        const file = new File([json], fileName, { type: 'application/json' });
+        const nav = navigator as Navigator & {
+          canShare?: (d: ShareData) => boolean;
+          share?: (d: ShareData) => Promise<void>;
+        };
+        if (nav.share) {
+          try {
+            if (nav.canShare?.({ files: [file] })) {
+              await nav.share({ title: 'Copia coco´s recipes', files: [file] });
+              showToast('📤 Copia compartida');
+              return;
+            }
+            await nav.share({ title: 'Copia coco´s recipes', text: json });
+            showToast('📤 Copia compartida');
+            return;
+          } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') return;
+          }
+        }
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `cocos-recipes-copia-${todayIso()}.json`;
+        a.download = fileName;
         a.click();
         URL.revokeObjectURL(url);
-        showToast('📤 Copia guardada');
+        showToast('📤 Archivo de copia guardado');
+      },
+      onCopyBackup: async () => {
+        try {
+          const json = await api.exportBackupJson();
+          await api.writeClipboardText(json);
+          showToast('📋 Copia lista — pegala en tu WhatsApp para guardarla');
+        } catch {
+          showToast('No se pudo copiar al portapapeles');
+        }
       },
       onImportBackup: async (json) => {
         try {
           state.data = await api.importBackupJson(json);
-          showToast('📥 Recetas recuperadas');
+          applyTheme(state.data.settings.theme_id);
+          showToast('📥 Datos recuperados');
           render();
         } catch (err) {
           showToast(String(err));
         }
       },
-      onResetSamples: async () => {
-        state.data = await api.resetSampleData();
-        showToast('Ejemplos restaurados');
-        render();
+      onPasteBackup: () => {
+        showSheet(
+          `
+            <div class="sheet-header">
+              <h3>📥 Recuperar copia</h3>
+              <button type="button" class="btn btn-soft btn-icon" data-close>✕</button>
+            </div>
+            <p class="helper-text">Pegá acá el texto de la copia que guardaste en WhatsApp o Notas.</p>
+            <button type="button" class="btn btn-soft btn-sm" id="pb-clip" style="align-self:flex-start;">📋 Pegar del portapapeles</button>
+            <textarea class="textarea" id="pb-text" style="min-height:130px;font-size:12.5px;" placeholder='{"schema_version": 2, ...}'></textarea>
+            <button type="button" class="btn btn-pink" id="pb-apply">✓ Recuperar mis datos</button>
+          `,
+          (sheetRoot, close) => {
+            const ta = sheetRoot.querySelector<HTMLTextAreaElement>('#pb-text')!;
+            sheetRoot.querySelector('#pb-clip')?.addEventListener('click', async () => {
+              try {
+                const clip = await api.readClipboardText();
+                if (clip) ta.value = clip;
+                else showToast('El portapapeles está vacío');
+              } catch {
+                ta.focus();
+                showToast('Mantené apretado en el cuadro y tocá Pegar');
+              }
+            });
+            sheetRoot.querySelector('#pb-apply')?.addEventListener('click', async () => {
+              const raw = ta.value.trim();
+              if (!raw) return;
+              try {
+                state.data = await api.importBackupJson(raw);
+                applyTheme(state.data.settings.theme_id);
+                showToast('📥 Datos recuperados');
+                close();
+                render();
+              } catch (err) {
+                showToast(String(err));
+              }
+            });
+          }
+        );
+      },
+      onResetSamples: () => {
+        askConfirm({
+          title: 'Restaurar ejemplos',
+          message: 'Se reemplazarán tus recetas, precios y pedidos actuales por los de muestra.',
+          confirmLabel: 'Sí, restaurar',
+          onConfirm: async () => {
+            state.data = await api.resetSampleData();
+            applyTheme(state.data.settings.theme_id);
+            showToast('Ejemplos restaurados');
+            render();
+          }
+        });
       }
     });
   }
@@ -544,6 +887,7 @@ function render(): void {
 
 async function bootstrap(): Promise<void> {
   state.data = await api.getAppData();
+  applyTheme(state.data.settings.theme_id);
   render();
 }
 

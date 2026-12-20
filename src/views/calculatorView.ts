@@ -31,6 +31,7 @@ export interface RecipeDetailContext {
   onAutoSaveRecipe: (recipe: Recipe) => void;
   onUpdatePantryItem: (item: PantryItem, affectedCount: number) => void;
   onOpenCookingMode: () => void;
+  onScheduleAsOrder: () => void;
   onCopySummary: () => void;
   onEditDetails: () => void;
   onDuplicate: () => void;
@@ -290,7 +291,10 @@ export function renderRecipeDetailView(ctx: RecipeDetailContext): string {
         ${hasPack ? `<div class="clean-list">${packRows}</div>` : ''}
       </section>
 
-      <button type="button" class="btn btn-gold" id="rd-copy-summary" style="width:100%;">📋 Copiar presupuesto para WhatsApp</button>
+      <div class="grid-2">
+        <button type="button" class="btn btn-pink" id="rd-schedule-order">📅 Agendar pedido</button>
+        <button type="button" class="btn btn-gold" id="rd-copy-summary">📋 Copiar precio</button>
+      </div>
     `;
   } else {
     const stepsHtml =
@@ -481,6 +485,10 @@ export function bindRecipeDetailEvents(container: HTMLElement, ctx: RecipeDetail
   container.querySelector('#rd-start-cooking')?.addEventListener('click', () => {
     hapticTap();
     ctx.onOpenCookingMode();
+  });
+  container.querySelector('#rd-schedule-order')?.addEventListener('click', () => {
+    hapticTap();
+    ctx.onScheduleAsOrder();
   });
   container.querySelector('#rd-copy-summary')?.addEventListener('click', () => {
     hapticTap();

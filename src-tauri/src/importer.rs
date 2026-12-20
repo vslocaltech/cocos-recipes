@@ -43,23 +43,168 @@ fn normalize_spanish(s: &str) -> String {
 fn strip_leading_bullets(line: &str) -> String {
     let trimmed = line.trim();
     let cleaned = trimmed.trim_start_matches(|c: char| {
-        matches!(
-            c,
-            '-' | '•' | '*' | '▪' | '▫' | '·' | '–' | '—' | '✔' | '✓' | '✅' | '👉' | '🧁' | '🍰' | '🍪' | '🥄' | '🥣' | '✦' | '♥'
-        ) || c.is_whitespace()
+        if c.is_alphanumeric() || parse_unicode_fraction(c).is_some() {
+            return false;
+        }
+        // Strip leading bullets, dashes, emojis, symbols, and whitespace
+        c.is_whitespace()
+            || matches!(
+                c,
+                '-' | '•' | '*' | '▪' | '▫' | '·' | '–' | '—' | '✔' | '✓' | '>' | '»' | '▸' | '▹' | '◦' | '○' | '●' | '✦' | '✧' | '★' | '☆' | '♥' | '♡' | '+' | '~'
+            )
+            || (!c.is_ascii() && !c.is_alphabetic())
     });
     cleaned.trim().to_string()
 }
 
+fn clean_header_candidate(line: &str) -> String {
+    let norm = normalize_spanish(line);
+    // Keep only alphanumeric, spaces, and ':' to ignore surrounding emojis/stars/lines
+    let filtered: String = norm
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == ':' || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    filtered
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn match_ingredients_header(line: &str) -> Option<Option<String>> {
+    let clean = clean_header_candidate(line);
+    let (head, rest) = match clean.split_once(':') {
+        Some((h, r)) => (h.trim(), r.trim()),
+        None => (clean.trim(), ""),
+    };
+    let is_match = matches!(
+        head,
+        "ingredientes"
+            | "ingrediente"
+            | "que necesitas"
+            | "necesitas"
+            | "necesitamos"
+            | "insumos"
+            | "lista de ingredientes"
+            | "para la masa"
+            | "para el relleno"
+            | "para la cobertura"
+            | "para decorar"
+            | "para el bizcochuelo"
+            | "para el glaseado"
+            | "para la crema"
+            | "para la base"
+    ) || (head.starts_with("ingredientes ") && head.len() <= 45)
+        || (head.starts_with("para ") && head.len() <= 32 && !head.contains("terminar") && !head.contains("servir"));
+
+    if !is_match {
+        return None;
+    }
+
+    if !rest.is_empty() {
+        // Recover original text after first ':' if there was content on the same line
+        if let Some((_, orig_rest)) = line.split_once(':') {
+            let trimmed = orig_rest.trim();
+            if !trimmed.is_empty() {
+                return Some(Some(trimmed.to_string()));
+            }
+        }
+    }
+    Some(None)
+}
+
+fn match_steps_header(line: &str) -> Option<Option<String>> {
+    let clean = clean_header_candidate(line);
+    let (head, rest) = match clean.split_once(':') {
+        Some((h, r)) => (h.trim(), r.trim()),
+        None => (clean.trim(), ""),
+    };
+    let is_match = matches!(
+        head,
+        "preparacion"
+            | "paso a paso"
+            | "pasos"
+            | "pasos a seguir"
+            | "procedimiento"
+            | "elaboracion"
+            | "instrucciones"
+            | "indicaciones"
+            | "como hacerlo"
+            | "como hacerla"
+            | "como se hace"
+            | "como prepararlo"
+            | "como prepararla"
+            | "como preparar"
+            | "modo de preparacion"
+            | "modo de elaboracion"
+            | "modo de uso"
+            | "armado"
+            | "coccion"
+            | "horneado"
+            | "montaje"
+            | "desarrollo"
+            | "metodo"
+            | "manos a la obra"
+            | "a cocinar"
+            | "receta"
+    ) || head.starts_with("preparacion ")
+        || head.starts_with("paso a paso ")
+        || head.starts_with("procedimiento ")
+        || head.starts_with("elaboracion ");
+
+    if !is_match {
+        return None;
+    }
+
+    if !rest.is_empty() {
+        if let Some((_, orig_rest)) = line.split_once(':') {
+            let trimmed = orig_rest.trim();
+            if !trimmed.is_empty() {
+                return Some(Some(trimmed.to_string()));
+            }
+        }
+    }
+    Some(None)
+}
+
+fn is_noise_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with('#') {
+        return true;
+    }
+    let has_alnum = trimmed.chars().any(|c| c.is_alphanumeric());
+    if !has_alnum {
+        return true;
+    }
+    let norm = normalize_spanish(trimmed);
+    norm.starts_with("seguime")
+        || norm.starts_with("sigueme")
+        || norm.starts_with("guarda esta receta")
+        || norm.starts_with("guarda este")
+        || norm.starts_with("etiqueta a")
+        || norm.starts_with("comparti este")
+}
+
 fn strip_step_number(line: &str) -> Option<String> {
-    let s = line.trim();
+    let cleaned = strip_leading_bullets(line);
+    let s = cleaned.trim();
     let lower = normalize_spanish(s);
     if let Some(rest) = lower.strip_prefix("paso ") {
         let digit_count = rest.chars().take_while(|c| c.is_ascii_digit()).count();
         if digit_count > 0 {
             let cut = 5 + digit_count;
-            let after = s[cut..].trim_start_matches(|c: char| c == ':' || c == '.' || c == ')' || c == '-' || c.is_whitespace());
-            if !after.is_empty() {
+            let after = s[cut..].trim_start_matches(|c: char| {
+                c == ':' || c == '.' || c == ')' || c == '-' || c == '°' || c.is_whitespace()
+            });
+            if after.chars().count() >= 3 {
                 return Some(after.to_string());
             }
         }
@@ -70,49 +215,132 @@ fn strip_step_number(line: &str) -> Option<String> {
         i += 1;
     }
     if i > 0 && i <= 2 && i < bytes.len() && matches!(bytes[i], b'.' | b')' | b'-' | b':') {
+        // Avoid decimals like "1.5 kg"
+        if bytes[i] == b'.' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            return None;
+        }
         let rest = s[i + 1..].trim();
-        if rest.len() > 8 {
+        if rest.chars().count() >= 3 && !starts_with_qty_and_unit(rest) {
             return Some(rest.to_string());
         }
     }
     None
 }
 
-fn is_ingredients_header(norm: &str) -> bool {
-    let clean = norm.trim_end_matches(':').trim();
-    matches!(
-        clean,
-        "ingredientes"
-            | "ingrediente"
-            | "que necesitas"
-            | "necesitas"
-            | "necesitamos"
-            | "insumos"
-            | "para la masa"
-            | "para el relleno"
-            | "para la cobertura"
-            | "para decorar"
-    ) || clean.starts_with("ingredientes ")
-        || clean.starts_with("ingredientes:")
+fn starts_with_qty_and_unit(line: &str) -> bool {
+    let clean = strip_leading_bullets(line);
+    let Some((_, rest)) = parse_leading_quantity(&clean) else {
+        return false;
+    };
+    let Some(first_word) = rest.split_whitespace().next() else {
+        return false;
+    };
+    let norm_fw = normalize_spanish(first_word)
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_string();
+    // Explicitly reject time/temperature words so "30 min en horno" is never an ingredient
+    if matches!(
+        norm_fw.as_str(),
+        "min" | "mins" | "minuto" | "minutos" | "h" | "hs" | "hora" | "horas" | "seg" | "segundos" | "c" | "grados"
+    ) {
+        return false;
+    }
+    parse_unit_token(first_word, &rest).is_some()
 }
 
-fn is_steps_header(norm: &str) -> bool {
-    let clean = norm.trim_end_matches(':').trim();
-    matches!(
-        clean,
-        "preparacion"
-            | "paso a paso"
-            | "pasos"
-            | "procedimiento"
-            | "elaboracion"
-            | "instrucciones"
-            | "como hacerlo"
-            | "como se hace"
-            | "modo de preparacion"
-            | "receta"
-    ) || clean.starts_with("preparacion:")
-        || clean.starts_with("paso a paso:")
-        || clean.starts_with("procedimiento:")
+fn looks_like_step_line(line: &str) -> bool {
+    let clean = strip_leading_bullets(line);
+    if clean.is_empty() {
+        return false;
+    }
+    if strip_step_number(&clean).is_some() {
+        return true;
+    }
+    // If it clearly starts with quantity + culinary unit and is concise, it's an ingredient
+    if starts_with_qty_and_unit(&clean) && clean.chars().count() <= 75 {
+        return false;
+    }
+
+    let norm = normalize_spanish(&clean);
+
+    // Leading action phrases
+    const STEP_PREFIXES: &[&str] = &[
+        "en un bowl", "en un bol", "en un recipiente", "en una fuente", "en una olla",
+        "en una sarten", "en una cacerola", "en una placa", "en una budinera", "en un molde",
+        "en el horno", "en otro bowl", "en otro bol", "por otro lado", "por ultimo",
+        "luego ", "despues ", "finalmente ", "primero ", "una vez ", "cuando ", "mientras ",
+        "antes de ", "al finalizar", "para terminar", "para el armado", "con ayuda de",
+        "con una espatula", "con un batidor", "con batidora", "a fuego ", "al horno ",
+        "si queres", "si deseas", "tip:", "consejo:", "nota:",
+    ];
+    if STEP_PREFIXES.iter().any(|p| norm.starts_with(p)) {
+        return true;
+    }
+
+    // Leading cooking verbs (infinitive, voseo/tuteo imperative, 1st-person plural)
+    const STEP_VERBS: &[&str] = &[
+        "precalentar", "precalenta", "precalentamos", "batir", "bati", "batimos",
+        "mezclar", "mezcla", "mezclamos", "agregar", "agrega", "agregamos",
+        "incorporar", "incorpora", "incorporamos", "anadir", "anade", "anadi", "anadimos",
+        "sumar", "suma", "sumamos", "unir", "uni", "unimos", "integrar", "integra", "integramos",
+        "tamizar", "tamiza", "tamizamos", "derretir", "derreti", "derretimos",
+        "hornear", "hornea", "horneamos", "cocinar", "cocina", "cocinamos",
+        "llevar", "lleva", "llevamos", "dejar", "deja", "dejamos", "enfriar", "enfria",
+        "poner", "pone", "ponemos", "colocar", "coloca", "colocamos",
+        "volcar", "volca", "volcamos", "verter", "verte", "vertimos",
+        "estirar", "estira", "estiramos", "cortar", "corta", "cortamos",
+        "armar", "arma", "armamos", "rellenar", "rellena", "rellenamos",
+        "decorar", "decora", "decoramos", "servir", "servi", "servimos",
+        "espolvorear", "espolvorea", "cubrir", "cubri", "untar", "unta",
+        "enmantecar", "enmanteca", "enharinar", "enharina", "engrasar", "engrasa",
+        "forrar", "forra", "reservar", "reserva", "guardar", "guarda",
+        "refrigerar", "refrigera", "congelar", "desmoldar", "desmolda",
+        "retirar", "retira", "sacar", "saca", "picar", "pica", "rallar", "ralla",
+        "procesar", "procesa", "licuar", "licua", "calentar", "calenta",
+        "hervir", "hervi", "disolver", "disolve", "amasar", "amasa",
+        "formar", "forma", "hacer", "hace", "pintar", "pinta", "pinchar", "pincha",
+        "tapar", "tapa", "revolver", "revolve", "remover", "pasar", "pasa",
+        "colar", "cola", "separar", "separa", "montar", "monta",
+        "arenar", "arena", "blanquear", "cremar", "crema", "hidratar", "hidrata",
+        "dividir", "dividi", "aplanar", "enrollar", "escurrir", "pelar", "pela",
+        "lavar", "lava", "secar", "seca", "triturar", "tritura", "romper", "rompe",
+        "tostar", "tosta", "caramelizar", "glasear", "banar", "bana",
+        "distribuir", "distribui", "acomodar", "acomoda", "esparcir", "esparci",
+    ];
+    let first_word = norm
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|w| !w.is_empty())
+        .unwrap_or("");
+    if STEP_VERBS.contains(&first_word) {
+        return true;
+    }
+
+    // Instruction phrases anywhere in the sentence
+    const STEP_CONTAINS: &[&str] = &[
+        "hasta que", "hasta lograr", "hasta integrar", "hasta dorar", "hasta obtener",
+        "hasta formar", "al horno", "del horno", "horno precalentado", "horno medio",
+        "horno moderado", "en la heladera", "en heladera", "a bano maria",
+        "de a poco", "de a uno", "sin batir", "movimientos envolventes",
+        "forma envolvente", "con un palillo", "el palillo", "escarbadientes",
+        "durante ", "por unos ", "a 180", "a 170", "a 160", "a 190", "a 200",
+    ];
+    if STEP_CONTAINS.iter().any(|p| norm.contains(p)) {
+        return true;
+    }
+
+    // Temperature or duration line (e.g., "180°C 30 minutos")
+    let (mins, temp) = extract_step_meta(&clean);
+    if mins.is_some() || temp.is_some() {
+        return true;
+    }
+
+    // Long prose sentence without leading quantity+unit is almost always a step
+    let word_count = norm.split_whitespace().count();
+    if word_count >= 9 || clean.chars().count() >= 68 {
+        return true;
+    }
+
+    false
 }
 
 fn parse_unicode_fraction(ch: char) -> Option<f64> {
@@ -239,17 +467,31 @@ fn parse_unit_token(token: &str, name_hint: &str) -> Option<(Unit, f64, Option<S
 }
 
 fn find_matching_pantry<'a>(name: &str, pantry: &'a [PantryItem]) -> Option<&'a PantryItem> {
+    // Descriptive qualifiers that shouldn't prevent matching a saved pantry ingredient
+    // (e.g. "aceite neutro" / "aceite de girasol" -> saved "Aceite", "harina leudante" -> "Harina 0000")
     let stop = [
         "de", "del", "la", "el", "los", "las", "para", "con", "sin", "en", "a", "o", "y",
-        "pomada", "fria", "frio", "tamizada", "tamizado", "derretida", "derretido", "ambiente",
-        "temperatura", "picado", "picada", "rallado", "rallada", "ralladura", "fresco", "fresca",
-        "frescos", "frescas", "grande", "grandes", "mediano", "medianos", "chico", "chicos",
-        "gusto", "opcional", "cantidad", "necesaria", "blanca", "blanco",
+        "pomada", "blanda", "blando", "fria", "frio", "helada", "helado", "tibia", "tibio", "caliente",
+        "tamizada", "tamizado", "derretida", "derretido", "fundida", "fundido", "ambiente", "temperatura",
+        "picado", "picada", "picados", "picadas", "rallado", "rallada", "ralladura",
+        "pelado", "pelada", "pelados", "peladas", "molido", "molida",
+        "fresco", "fresca", "frescos", "frescas", "grande", "grandes", "mediano", "mediana", "medianos", "medianas",
+        "chico", "chica", "chicos", "chicas", "gusto", "opcional", "cantidad", "necesaria", "cn",
+        "blanca", "blanco", "neutro", "neutra", "vegetal", "girasol", "maiz", "comun",
+        "refinada", "refinado", "repostero", "repostera", "entera", "entero", "descremada", "descremado",
+        "liquida", "liquido", "puro", "pura", "natural", "casero", "casera", "suave",
+        "fino", "fina", "grueso", "gruesa", "entrefina", "extra", "virgen", "calidad", "tipo",
+        "chorrito", "gotas", "gotitas",
     ];
     let norm_name = normalize_spanish(name);
-    let tokens: Vec<&str> = norm_name
+    let raw_tokens: Vec<&str> = norm_name
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.len() >= 2 && !stop.contains(t))
+        .filter(|t| t.len() >= 2)
+        .collect();
+    let tokens: Vec<&str> = raw_tokens
+        .iter()
+        .copied()
+        .filter(|t| !stop.contains(t))
         .collect();
 
     if tokens.is_empty() {
@@ -262,43 +504,94 @@ fn find_matching_pantry<'a>(name: &str, pantry: &'a [PantryItem]) -> Option<&'a 
             continue;
         }
         let item_norm = normalize_spanish(&item.name);
-        let item_tokens: Vec<&str> = item_norm
+        let item_raw_tokens: Vec<&str> = item_norm
             .split(|c: char| !c.is_alphanumeric())
-            .filter(|t| t.len() >= 2 && !stop.contains(t))
+            .filter(|t| t.len() >= 2)
             .collect();
+        let item_tokens: Vec<&str> = item_raw_tokens
+            .iter()
+            .copied()
+            .filter(|t| !stop.contains(t))
+            .collect();
+
+        if item_tokens.is_empty() {
+            continue;
+        }
 
         let mut score = 0;
         if norm_name == item_norm {
-            score += 100;
+            score += 120;
+        } else if raw_tokens.iter().any(|&rt| rt == item_norm)
+            || item_raw_tokens.iter().any(|&irt| irt == norm_name)
+        {
+            // Whole-word containment (e.g., pantry "aceite" inside "aceite neutro")
+            score += 65;
         } else if norm_name.contains(&item_norm) || item_norm.contains(&norm_name) {
-            score += 55;
+            score += 40;
         }
 
-        // Singular/plural overlap (huevo vs huevos, harina vs harina 0000)
-        let mut matched_tokens = 0;
-        for t in &tokens {
-            let t_sing = t.trim_end_matches('s');
-            for it in &item_tokens {
-                let it_sing = it.trim_end_matches('s');
-                if t == it || (t_sing.len() >= 4 && t_sing == it_sing) {
-                    matched_tokens += 1;
-                    score += 25;
-                }
+        // Core token overlap (supports short words like "sal" and singular/plural like "huevo"/"huevos")
+        let mut matched_item_tokens = 0;
+        for it in &item_tokens {
+            let it_sing = it.trim_end_matches('s');
+            let hit = tokens.iter().any(|t| {
+                let t_sing = t.trim_end_matches('s');
+                t == it || (t_sing.len() >= 3 && t_sing == it_sing)
+            });
+            if hit {
+                matched_item_tokens += 1;
+                score += 30;
             }
         }
 
-        // Distinguish azúcar impalpable vs azúcar común
-        if norm_name.contains("impalpable") && item_norm.contains("comun") {
-            score -= 60;
-        }
-        if !norm_name.contains("impalpable") && item_norm.contains("impalpable") {
-            score -= 40;
-        }
-        if norm_name.contains("dulce de leche") && !item_norm.contains("dulce") {
-            score -= 40;
+        // Bonus for matching raw qualifiers too (e.g. "harina 0000" prefers "Harina 0000" over "Harina integral")
+        for rt in &raw_tokens {
+            if item_raw_tokens.contains(rt) && stop.contains(rt) {
+                score += 8;
+            }
         }
 
-        if score >= 25 && matched_tokens > 0 {
+        // Bonus when ALL core tokens of the pantry item are present in the recipe ingredient
+        if matched_item_tokens == item_tokens.len() && matched_item_tokens > 0 {
+            score += 22;
+        } else {
+            let missing_item_tokens = item_tokens.len().saturating_sub(matched_item_tokens) as i32;
+            score -= missing_item_tokens * 14;
+        }
+
+        // Guard against false-positive compound ingredients
+        if norm_name.contains("impalpable") && item_norm.contains("comun") {
+            score -= 80;
+        }
+        if !norm_name.contains("impalpable") && item_norm.contains("impalpable") {
+            score -= 60;
+        }
+        if norm_name.contains("dulce de leche") && !item_norm.contains("dulce") {
+            score -= 90;
+        }
+        if norm_name.contains("crema de leche") && !item_norm.contains("crema") {
+            score -= 90;
+        }
+        if norm_name.contains("leche condensada") && !item_norm.contains("condensada") {
+            score -= 70;
+        }
+        if norm_name.contains("leche en polvo") && !item_norm.contains("polvo") {
+            score -= 70;
+        }
+        if norm_name.contains("cacao") && !item_norm.contains("cacao") && !item_norm.contains("chocolate") {
+            score -= 70;
+        }
+        if norm_name.contains("polvo de hornear") && !item_norm.contains("hornear") {
+            score -= 70;
+        }
+        if norm_name.contains("mani") && !item_norm.contains("mani") {
+            score -= 70;
+        }
+        if norm_name.contains("chocolate blanco") && item_norm.contains("semiamargo") {
+            score -= 30;
+        }
+
+        if score >= 30 && matched_item_tokens > 0 {
             if best.map(|(bs, _)| score > bs).unwrap_or(true) {
                 best = Some((score, item));
             }
@@ -306,6 +599,89 @@ fn find_matching_pantry<'a>(name: &str, pantry: &'a [PantryItem]) -> Option<&'a 
     }
 
     best.map(|(_, item)| item)
+}
+
+fn adapt_qty_unit_for_pantry(
+    qty: f64,
+    unit: Unit,
+    note: &str,
+    target_family: UnitFamily,
+) -> (f64, Unit, String) {
+    let mut final_qty = qty;
+    let mut final_unit = unit;
+    let mut final_note = note.to_string();
+
+    if unit.family() == target_family {
+        return (final_qty, final_unit, final_note);
+    }
+
+    let push_note = |buf: &mut String, extra: &str| {
+        if !buf.is_empty() {
+            buf.push_str(" · ");
+        }
+        buf.push_str(extra);
+    };
+
+    match (unit, target_family) {
+        // Spoons / pinch -> Mass (e.g. polvo de hornear, cacao, azúcar, sal)
+        (Unit::Tablespoon, UnitFamily::Mass) => {
+            push_note(&mut final_note, &format!("{} {}", qty, unit.label()));
+            final_qty = qty * 15.0;
+            final_unit = Unit::Gram;
+        }
+        (Unit::Teaspoon, UnitFamily::Mass) => {
+            push_note(&mut final_note, &format!("{} {}", qty, unit.label()));
+            final_qty = qty * 5.0;
+            final_unit = Unit::Gram;
+        }
+        (Unit::Pinch, UnitFamily::Mass) => {
+            push_note(&mut final_note, &format!("{} {}", qty, unit.label()));
+            final_qty = qty * 1.0;
+            final_unit = Unit::Gram;
+        }
+        // Mass <-> Volume (1 g ≈ 1 ml for baking liquids/oils like "100 g aceite neutro" -> saved "Aceite" in L/ml)
+        (Unit::Gram, UnitFamily::Volume) => {
+            push_note(&mut final_note, &format!("orig: {} g", qty));
+            final_qty = qty;
+            final_unit = Unit::Milliliter;
+        }
+        (Unit::Kilogram, UnitFamily::Volume) => {
+            push_note(&mut final_note, &format!("orig: {} kg", qty));
+            final_qty = qty * 1000.0;
+            final_unit = Unit::Milliliter;
+        }
+        (Unit::Milliliter, UnitFamily::Mass) => {
+            push_note(&mut final_note, &format!("orig: {} ml", qty));
+            final_qty = qty;
+            final_unit = Unit::Gram;
+        }
+        (Unit::Liter, UnitFamily::Mass) => {
+            push_note(&mut final_note, &format!("orig: {} L", qty));
+            final_qty = qty * 1000.0;
+            final_unit = Unit::Gram;
+        }
+        // Count/unit fallback (e.g. "aceite c/n", "1 chorrito de aceite") -> keep linked to pantry!
+        (_, UnitFamily::Mass) => {
+            push_note(&mut final_note, "revisar cant.");
+            final_unit = Unit::Gram;
+            if final_qty <= 1.0 {
+                final_qty = 15.0;
+            }
+        }
+        (_, UnitFamily::Volume) => {
+            push_note(&mut final_note, "revisar cant.");
+            final_unit = Unit::Milliliter;
+            if final_qty <= 1.0 {
+                final_qty = 15.0;
+            }
+        }
+        (_, UnitFamily::Count) => {
+            push_note(&mut final_note, "revisar cant.");
+            final_unit = Unit::Unit;
+        }
+    }
+
+    (final_qty, final_unit, final_note)
 }
 
 fn capitalize_first(s: &str) -> String {
@@ -371,39 +747,23 @@ pub fn parse_ingredient_line(raw: &str, data: &AppData) -> ImportedIngredientHin
     };
 
     if let Some(matched) = find_matching_pantry(&name, &data.pantry) {
-        // Handle dry spoons (cda/cdta) matched to mass pantry items (e.g. polvo de hornear, cacao, azúcar)
-        let mut final_qty = qty;
-        let mut final_unit = unit;
-        let mut final_note = note.clone();
+        let (final_qty, final_unit, final_note) =
+            adapt_qty_unit_for_pantry(qty, unit, &note, matched.package_unit.family());
 
-        if matched.package_unit.family() == UnitFamily::Mass
-            && matches!(unit, Unit::Tablespoon | Unit::Teaspoon)
-        {
-            let grams_per_spoon = if unit == Unit::Tablespoon { 15.0 } else { 5.0 };
-            if !final_note.is_empty() {
-                final_note.push_str(" · ");
-            }
-            final_note.push_str(&format!("{} {}", qty, unit.label()));
-            final_qty = qty * grams_per_spoon;
-            final_unit = Unit::Gram;
-        }
-
-        if final_unit.family() == matched.package_unit.family() {
-            return ImportedIngredientHint {
-                raw_line: cleaned,
-                ingredient: RecipeIngredient {
-                    id: Uuid::new_v4().to_string(),
-                    source: IngredientSource::Pantry {
-                        item_id: matched.id.clone(),
-                    },
-                    quantity: final_qty,
-                    unit: final_unit,
-                    note: final_note,
+        return ImportedIngredientHint {
+            raw_line: cleaned,
+            ingredient: RecipeIngredient {
+                id: Uuid::new_v4().to_string(),
+                source: IngredientSource::Pantry {
+                    item_id: matched.id.clone(),
                 },
-                matched_pantry_name: Some(matched.name.clone()),
-                needs_price: matched.package_price <= 0.0,
-            };
-        }
+                quantity: final_qty,
+                unit: final_unit,
+                note: final_note,
+            },
+            matched_pantry_name: Some(matched.name.clone()),
+            needs_price: matched.package_price <= 0.0,
+        };
     }
 
     // Default custom package size matching the ingredient's unit family
@@ -500,20 +860,40 @@ fn extract_yield(text: &str) -> Option<(f64, Unit, String)> {
 
 fn looks_like_ingredient_line(line: &str) -> bool {
     let clean = strip_leading_bullets(line);
-    if clean.is_empty() || clean.len() > 110 {
+    if clean.is_empty() || clean.chars().count() > 95 {
         return false;
     }
     if strip_step_number(&clean).is_some() {
         return false;
     }
-    parse_leading_quantity(&clean).is_some()
+    if looks_like_step_line(&clean) {
+        return false;
+    }
+    if starts_with_qty_and_unit(&clean) {
+        return true;
+    }
+    // Quantity without unit (e.g. "3 huevos", "1 limón") — make sure it's not time/temperature
+    if let Some((_, rest)) = parse_leading_quantity(&clean) {
+        let first_word = normalize_spanish(rest.split_whitespace().next().unwrap_or(""))
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_string();
+        if matches!(
+            first_word.as_str(),
+            "min" | "mins" | "minuto" | "minutos" | "h" | "hs" | "hora" | "horas" | "grados" | "c"
+        ) || rest.starts_with('°')
+        {
+            return false;
+        }
+        return !rest.is_empty() && clean.split_whitespace().count() <= 8;
+    }
+    false
 }
 
 pub fn parse_recipe_text(raw: &str, data: &AppData) -> Result<ImportedRecipePreview, String> {
     let lines: Vec<String> = raw
         .lines()
         .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
+        .filter(|l| !is_noise_line(l))
         .collect();
 
     if lines.is_empty() {
@@ -534,20 +914,38 @@ pub fn parse_recipe_text(raw: &str, data: &AppData) -> Result<ImportedRecipePrev
     let mut mode = Mode::Auto;
 
     for (idx, line) in lines.iter().enumerate() {
-        let norm = normalize_spanish(line);
-        if is_ingredients_header(&norm) {
+        if let Some(inline_rest) = match_ingredients_header(line) {
             mode = Mode::Ingredients;
+            if let Some(rest_text) = inline_rest {
+                if !looks_like_step_line(&rest_text) {
+                    raw_ingredients.push(rest_text);
+                }
+            }
             continue;
         }
-        if is_steps_header(&norm) {
+        if let Some(inline_rest) = match_steps_header(line) {
             mode = Mode::Steps;
+            if let Some(rest_text) = inline_rest {
+                let step_clean = strip_step_number(&rest_text)
+                    .unwrap_or_else(|| strip_leading_bullets(&rest_text));
+                if !step_clean.is_empty() {
+                    raw_steps.push(step_clean);
+                }
+            }
             continue;
         }
 
-        // First line that isn't a quantity or yield is usually the title
-        if idx == 0 && title.is_empty() && !looks_like_ingredient_line(line) && strip_step_number(line).is_none() {
+        let norm = normalize_spanish(line);
+
+        // First line that isn't a quantity, step, or yield is usually the title
+        if idx == 0
+            && title.is_empty()
+            && !looks_like_ingredient_line(line)
+            && !looks_like_step_line(line)
+            && strip_step_number(line).is_none()
+        {
             let clean_title = strip_leading_bullets(line);
-            if clean_title.len() <= 90 {
+            if clean_title.chars().count() <= 90 {
                 title = clean_title;
                 continue;
             }
@@ -557,12 +955,15 @@ pub fn parse_recipe_text(raw: &str, data: &AppData) -> Result<ImportedRecipePrev
         if yield_info.is_none() {
             if let Some(y) = extract_yield(line) {
                 yield_info = Some(y);
-                if line.len() < 45 {
+                if line.chars().count() < 45 {
                     continue;
                 }
             }
-        } else if (norm.starts_with("rinde") || norm.starts_with("rendimiento") || norm.starts_with("porciones"))
-            && line.len() < 45
+        } else if (norm.starts_with("rinde")
+            || norm.starts_with("rendimiento")
+            || norm.starts_with("porciones")
+            || norm.starts_with("salen"))
+            && line.chars().count() < 45
         {
             continue;
         }
@@ -572,6 +973,12 @@ pub fn parse_recipe_text(raw: &str, data: &AppData) -> Result<ImportedRecipePrev
                 if let Some(step_text) = strip_step_number(line) {
                     mode = Mode::Steps;
                     raw_steps.push(step_text);
+                } else if looks_like_step_line(line) && !starts_with_qty_and_unit(line) {
+                    mode = Mode::Steps;
+                    let text = strip_leading_bullets(line);
+                    if !text.is_empty() {
+                        raw_steps.push(text);
+                    }
                 } else {
                     raw_ingredients.push(line.clone());
                 }
@@ -584,11 +991,25 @@ pub fn parse_recipe_text(raw: &str, data: &AppData) -> Result<ImportedRecipePrev
             }
             Mode::Auto => {
                 if let Some(step_text) = strip_step_number(line) {
+                    if !raw_ingredients.is_empty() {
+                        mode = Mode::Steps;
+                    }
                     raw_steps.push(step_text);
+                } else if looks_like_step_line(line) && !starts_with_qty_and_unit(line) {
+                    if !raw_ingredients.is_empty() {
+                        mode = Mode::Steps;
+                    }
+                    let text = strip_leading_bullets(line);
+                    if !text.is_empty() {
+                        raw_steps.push(text);
+                    }
                 } else if looks_like_ingredient_line(line) {
                     raw_ingredients.push(line.clone());
-                } else if line.len() >= 35 {
-                    raw_steps.push(strip_leading_bullets(line));
+                } else if line.chars().count() >= 38 || !raw_steps.is_empty() {
+                    let text = strip_leading_bullets(line);
+                    if !text.is_empty() {
+                        raw_steps.push(text);
+                    }
                 } else if title.is_empty() {
                     title = strip_leading_bullets(line);
                 } else {
@@ -995,5 +1416,84 @@ mod tests {
         let data = default_seed_data();
         let err = import_recipe_from_url("https://www.instagram.com/reel/abc123/", &data).unwrap_err();
         assert!(err.contains("Pegar texto"));
+    }
+
+    #[test]
+    fn reuses_existing_pantry_aceite_for_aceite_neutro_across_units() {
+        let mut data = default_seed_data();
+        data.pantry.push(PantryItem {
+            id: "p-aceite".into(),
+            name: "Aceite".into(),
+            category: "Lácteos".into(),
+            package_size: 900.0,
+            package_unit: Unit::Milliliter,
+            package_price: 2500.0,
+            notes: "".into(),
+            updated_at: "2026-01-01".into(),
+        });
+
+        let sample = r#"
+        Budín de Naranja
+        Ingredientes:
+        - 100 ml de aceite neutro
+        - 80 g de aceite neutro
+        - 2 cdas de aceite de girasol
+        - 200 g de harina 0000
+        - 3 huevos
+        "#;
+
+        let preview = parse_recipe_text(sample, &data).unwrap();
+        assert_eq!(preview.recipe.ingredients.len(), 5);
+        assert_eq!(preview.matched_count, 5);
+        assert_eq!(preview.missing_price_count, 0);
+        for i in 0..3 {
+            assert_eq!(preview.ingredients_hints[i].matched_pantry_name.as_deref(), Some("Aceite"));
+            assert_eq!(preview.recipe.ingredients[i].unit.family(), UnitFamily::Volume);
+        }
+    }
+
+    #[test]
+    fn never_counts_unnumbered_or_emoji_header_steps_as_ingredients() {
+        let data = default_seed_data();
+        let sample = r#"
+        Torta de Chocolate Fácil
+        ✨ Ingredientes:
+        - 200 g de harina 0000
+        - 150 g de azúcar común
+        - 3 huevos
+        🥣 Preparación:
+        Precalentar el horno a 180°C y enmantecar el molde.
+        Batir los huevos con el azúcar hasta que quede espumoso.
+        Incorporar la harina tamizada con movimientos envolventes.
+        Hornear durante 35 minutos.
+        Dejar enfriar antes de desmoldar.
+        #pasteleria #recetas
+        "#;
+
+        let preview = parse_recipe_text(sample, &data).unwrap();
+        assert_eq!(preview.recipe.ingredients.len(), 3);
+        assert_eq!(preview.recipe.steps.len(), 5);
+        assert_eq!(preview.recipe.steps[0].temperature_c, Some(180));
+        assert_eq!(preview.recipe.steps[3].minutes, Some(35));
+    }
+
+    #[test]
+    fn switches_from_ingredients_to_steps_even_without_steps_header() {
+        let data = default_seed_data();
+        let sample = r#"
+        Galletitas Express
+        Ingredientes:
+        200 g de harina 0000
+        100 g de manteca
+        100 g de azúcar común
+
+        Mezclar la manteca con el azúcar.
+        Agregar la harina y unir la masa sin amasar.
+        Estirar, cortar y llevar a horno 180°C por 12 minutos.
+        "#;
+
+        let preview = parse_recipe_text(sample, &data).unwrap();
+        assert_eq!(preview.recipe.ingredients.len(), 3);
+        assert_eq!(preview.recipe.steps.len(), 3);
     }
 }

@@ -2,6 +2,7 @@ pub mod commands;
 pub mod cost_engine;
 pub mod importer;
 pub mod models;
+pub mod orders_engine;
 pub mod storage;
 
 use tauri::Manager;
@@ -11,6 +12,7 @@ use crate::storage::AppState;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -33,7 +35,18 @@ pub fn run() {
             commands::import_backup_json,
             commands::reset_sample_data,
             commands::import_recipe_text,
-            commands::import_recipe_url
+            commands::import_recipe_url,
+            commands::upsert_order,
+            commands::delete_order,
+            commands::update_order_status,
+            commands::generate_shopping_list,
+            commands::get_monthly_orders_summary,
+            commands::toggle_shopping_item,
+            commands::clear_shopping_checks,
+            commands::upsert_pantry_items_batch,
+            commands::add_manual_shopping_item,
+            commands::toggle_manual_shopping_item,
+            commands::delete_manual_shopping_item
         ])
         .run(tauri::generate_context!())
         .expect("error while running coco´s recipes");

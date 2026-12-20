@@ -1,12 +1,16 @@
-import { api } from '../api/bridge';
+import { adaptQtyUnitForTargetFamily, api } from '../api/bridge';
 import {
   type AppData,
   type ImportedRecipePreview,
   type Recipe,
+  type Unit,
+  UNIT_META,
   escapeHtml,
+  formatCurrency,
   formatQuantity,
   hapticTap,
   todayIso,
+  uid,
   unitLabel
 } from '../types';
 
@@ -27,6 +31,19 @@ Preparación:
 3. Incorporar la harina tamizada con el polvo de hornear sin batir de más.
 4. Hornear a 180°C durante 40 minutos hasta que salga seco el palillo.`;
 
+const ALL_UNITS: Unit[] = [
+  'gram',
+  'kilogram',
+  'milliliter',
+  'liter',
+  'unit',
+  'dozen',
+  'maple30',
+  'tablespoon',
+  'teaspoon',
+  'pinch'
+];
+
 export function openImportRecipeSheet(
   data: AppData,
   onImported: (recipe: Recipe) => void,
@@ -39,40 +56,199 @@ export function openImportRecipeSheet(
   let loading = false;
   let errorMsg = '';
   let preview: ImportedRecipePreview | null = null;
+  // Store original parsed custom names so reverting back from pantry keeps the detected name
+  const originalNames = new Map<string, string>();
+
+  const pantryOptions = [...data.pantry]
+    .filter((p) => p.category !== 'Packaging')
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+  const subRecipeOptions = [...data.recipes]
+    .filter((r) => r.is_sub_recipe)
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+  const recomputePreviewCounts = (p: ImportedRecipePreview) => {
+    let matched = 0;
+    let missing = 0;
+    p.ingredients_hints.forEach((h, i) => {
+      const ing = p.recipe.ingredients[i];
+      if (!ing) return;
+      if (ing.source.kind === 'pantry') {
+        const pid = ing.source.item_id;
+        const item = data.pantry.find((x) => x.id === pid);
+        h.matched_pantry_name = item?.name ?? h.matched_pantry_name;
+        h.needs_price = !item || item.package_price <= 0;
+        if (item) matched += 1;
+        if (h.needs_price) missing += 1;
+      } else if (ing.source.kind === 'sub_recipe') {
+        const rid = ing.source.recipe_id;
+        const sub = data.recipes.find((x) => x.id === rid);
+        h.matched_pantry_name = sub?.name ?? 'Base';
+        h.needs_price = false;
+        matched += 1;
+      } else {
+        h.matched_pantry_name = null;
+        h.needs_price = ing.source.package_price <= 0;
+        if (h.needs_price) missing += 1;
+      }
+    });
+    p.matched_count = matched;
+    p.missing_price_count = missing;
+  };
+
+  const syncDomEditsIntoPreview = (root: HTMLElement, p: ImportedRecipePreview) => {
+    const titleEl = root.querySelector<HTMLInputElement>('#imp-title');
+    const yamtEl = root.querySelector<HTMLInputElement>('#imp-yamt');
+    const ylabelEl = root.querySelector<HTMLInputElement>('#imp-ylabel');
+    if (titleEl) p.recipe.name = titleEl.value.trim() || p.recipe.name;
+    if (yamtEl) p.recipe.yield_amount = Math.max(0.1, Number(yamtEl.value) || p.recipe.yield_amount);
+    if (ylabelEl) p.recipe.yield_label = ylabelEl.value.trim() || 'porciones';
+
+    root.querySelectorAll<HTMLInputElement>('[data-imp-qty]').forEach((el) => {
+      const i = Number(el.dataset.impQty);
+      const ing = p.recipe.ingredients[i];
+      if (ing) ing.quantity = Math.max(0.01, Number(el.value) || ing.quantity);
+    });
+    root.querySelectorAll<HTMLSelectElement>('[data-imp-unit]').forEach((el) => {
+      const i = Number(el.dataset.impUnit);
+      const ing = p.recipe.ingredients[i];
+      if (ing) ing.unit = el.value as Unit;
+    });
+    root.querySelectorAll<HTMLInputElement>('[data-imp-price]').forEach((el) => {
+      const i = Number(el.dataset.impPrice);
+      const ing = p.recipe.ingredients[i];
+      if (ing && ing.source.kind === 'custom') {
+        ing.source.package_price = Math.max(0, Number(el.value) || 0);
+      }
+    });
+    root.querySelectorAll<HTMLInputElement>('[data-imp-size]').forEach((el) => {
+      const i = Number(el.dataset.impSize);
+      const ing = p.recipe.ingredients[i];
+      if (ing && ing.source.kind === 'custom') {
+        ing.source.package_size = Math.max(0.01, Number(el.value) || ing.source.package_size);
+      }
+    });
+  };
 
   const render = (root: HTMLElement, close: () => void) => {
     if (preview) {
       const p = preview;
+      recomputePreviewCounts(p);
       const sym = data.settings.currency_symbol || '$';
+
       const ingPreviewHtml = p.ingredients_hints
         .map((h, i) => {
           const ing = p.recipe.ingredients[i];
+          if (!ing) return '';
           const isCustom = ing.source.kind === 'custom';
-          const name = h.matched_pantry_name ?? (ing.source.kind === 'custom' ? ing.source.name : h.raw_line);
+          const isSub = ing.source.kind === 'sub_recipe';
+          const currentSelectVal =
+            ing.source.kind === 'pantry'
+              ? `pantry:${ing.source.item_id}`
+              : ing.source.kind === 'sub_recipe'
+                ? `sub:${ing.source.recipe_id}`
+                : 'custom';
+
+          const detectedLabel = originalNames.get(ing.id) || (ing.source.kind === 'custom' ? ing.source.name : h.raw_line);
+          const displayName =
+            h.matched_pantry_name ?? (ing.source.kind === 'custom' ? ing.source.name : h.raw_line);
+
+          const pantryOptsHtml = pantryOptions
+            .map((item) => {
+              const val = `pantry:${item.id}`;
+              const priceInfo =
+                item.package_price > 0
+                  ? `${formatCurrency(item.package_price, sym)} / ${formatQuantity(item.package_size)} ${unitLabel(item.package_unit)}`
+                  : 'sin precio';
+              return `<option value="${escapeHtml(val)}" ${currentSelectVal === val ? 'selected' : ''}>${escapeHtml(item.name)} (${escapeHtml(priceInfo)})</option>`;
+            })
+            .join('');
+
+          const subOptsHtml = subRecipeOptions.length
+            ? `<optgroup label="🍰 Mis Bases / Sub-recetas">
+                ${subRecipeOptions
+                  .map((sub) => {
+                    const val = `sub:${sub.id}`;
+                    return `<option value="${escapeHtml(val)}" ${currentSelectVal === val ? 'selected' : ''}>${escapeHtml(sub.name)} (${formatQuantity(sub.yield_amount)} ${escapeHtml(sub.yield_label)})</option>`;
+                  })
+                  .join('')}
+              </optgroup>`
+            : '';
+
+          const allowedUnits =
+            ing.source.kind === 'pantry'
+              ? (() => {
+                  const pid = ing.source.item_id;
+                  const item = data.pantry.find((x) => x.id === pid);
+                  if (!item) return ALL_UNITS;
+                  const fam = UNIT_META[item.package_unit].family;
+                  return ALL_UNITS.filter((u) => UNIT_META[u].family === fam);
+                })()
+              : ALL_UNITS;
+
+          const badgeHtml = isSub
+            ? `<span class="tag-pill tag-pink">🍰 Base vinculada</span>`
+            : h.matched_pantry_name && !h.needs_price
+              ? `<span class="tag-pill tag-mint">✓ Ya tiene precio</span>`
+              : h.matched_pantry_name
+                ? `<span class="tag-pill tag-gold">Vinculado ($0)</span>`
+                : `<span class="tag-pill tag-gold">Sin precio</span>`;
+
           return `
-            <div class="editor-item-card" style="gap:6px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <div>
-                  <strong>${escapeHtml(name)}</strong>
-                  <div class="row-sub tabular">${formatQuantity(ing.quantity)} ${unitLabel(ing.unit)}</div>
+            <div class="editor-item-card import-ing-card ${!h.matched_pantry_name ? 'import-ing-unmatched' : ''}">
+              <div class="import-ing-head">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <strong>${escapeHtml(displayName)}</strong>
+                    ${badgeHtml}
+                  </div>
+                  <div class="row-sub" style="margin-top:2px;">
+                    Texto pegado: <em>"${escapeHtml(h.raw_line)}"</em>
+                  </div>
                 </div>
-                ${
-                  h.matched_pantry_name
-                    ? `<span class="tag-pill tag-mint">✓ Ya tiene precio</span>`
-                    : `<span class="tag-pill tag-gold">Sin precio</span>`
-                }
+                <div class="import-ing-actions">
+                  <button type="button" class="btn-chip-mini" data-imp-to-step="${i}" title="Mover a pasos">→ Paso</button>
+                  <button type="button" class="btn-chip-mini btn-chip-danger" data-imp-remove="${i}" aria-label="Quitar ingrediente">✕</button>
+                </div>
               </div>
+
+              <div class="field" style="gap:4px;">
+                <label style="font-size:12px;">Usar ingrediente de Mis Precios</label>
+                <select class="select import-replace-select" data-imp-replace="${i}">
+                  <option value="custom" ${currentSelectVal === 'custom' ? 'selected' : ''}>➕ Dejar como nuevo ("${escapeHtml(detectedLabel)}")</option>
+                  <optgroup label="🧺 Mis Precios (ya guardados)">
+                    ${pantryOptsHtml}
+                  </optgroup>
+                  ${subOptsHtml}
+                </select>
+              </div>
+
+              <div class="grid-2" style="gap:8px;">
+                <div class="field" style="gap:4px;">
+                  <label style="font-size:12px;">Cantidad</label>
+                  <input class="input tabular" style="min-height:42px;" type="number" min="0.01" step="any" data-imp-qty="${i}" value="${ing.quantity}" />
+                </div>
+                <div class="field" style="gap:4px;">
+                  <label style="font-size:12px;">Unidad</label>
+                  <select class="select" style="min-height:42px;" data-imp-unit="${i}">
+                    ${allowedUnits
+                      .map((u) => `<option value="${u}" ${ing.unit === u ? 'selected' : ''}>${UNIT_META[u].label}</option>`)
+                      .join('')}
+                  </select>
+                </div>
+              </div>
+
               ${
                 isCustom
-                  ? `<div class="grid-2" style="margin-top:2px;">
-                      <div class="field">
-                        <label>Precio paquete (${sym})</label>
+                  ? `<div class="grid-2" style="margin-top:2px;gap:8px;">
+                      <div class="field" style="gap:4px;">
+                        <label style="font-size:12px;">Precio paquete (${sym})</label>
                         <input class="input tabular" style="min-height:42px;" type="number" min="0" step="any" data-imp-price="${i}" placeholder="Ej. 2500 (opc.)" value="${
                           ing.source.kind === 'custom' && ing.source.package_price > 0 ? ing.source.package_price : ''
                         }" />
                       </div>
-                      <div class="field">
-                        <label>Trae el paquete</label>
+                      <div class="field" style="gap:4px;">
+                        <label style="font-size:12px;">Trae el paquete</label>
                         <input class="input tabular" style="min-height:42px;" type="number" min="0.01" step="any" data-imp-size="${i}" value="${
                           ing.source.kind === 'custom' ? ing.source.package_size : 1
                         }" />
@@ -83,6 +259,17 @@ export function openImportRecipeSheet(
             </div>
           `;
         })
+        .join('');
+
+      const stepsPreviewHtml = p.recipe.steps
+        .map(
+          (st, idx) => `
+            <div style="display:flex;gap:8px;align-items:flex-start;font-size:13.5px;padding:6px 0;border-bottom:1px solid rgba(61,35,25,0.06);">
+              <strong style="color:var(--pink-deep);flex-shrink:0;">${idx + 1}.</strong>
+              <span style="flex:1;">${escapeHtml(st.text)}</span>
+            </div>
+          `
+        )
         .join('');
 
       root.innerHTML = `
@@ -112,10 +299,24 @@ export function openImportRecipeSheet(
           </div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          <strong style="font-size:14px;">Ingredientes detectados</strong>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong style="font-size:14.5px;">Ingredientes detectados (${p.recipe.ingredients.length})</strong>
+            <span class="helper-text" style="font-size:12px;">Podés cambiar cualquiera acá</span>
+          </div>
           ${ingPreviewHtml || '<p class="helper-text">No detectamos ingredientes, podés sumarlos después.</p>'}
         </div>
+
+        ${
+          p.recipe.steps.length > 0
+            ? `<details class="surface" style="padding:10px 14px;">
+                <summary style="font-weight:700;font-size:14px;cursor:pointer;list-style:none;">
+                  👩‍🍳 Ver pasos detectados (${p.recipe.steps.length}) ▾
+                </summary>
+                <div style="margin-top:8px;">${stepsPreviewHtml}</div>
+              </details>`
+            : ''
+        }
 
         <div style="display:grid;grid-template-columns:auto 1fr;gap:8px;margin-top:4px;">
           <button type="button" class="btn btn-soft" id="imp-back">← Volver</button>
@@ -128,28 +329,116 @@ export function openImportRecipeSheet(
         preview = null;
         render(root, close);
       });
+
+      // Replace ingredient with saved pantry item, sub-recipe, or revert to custom
+      root.querySelectorAll<HTMLSelectElement>('[data-imp-replace]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          hapticTap();
+          syncDomEditsIntoPreview(root, p);
+          const i = Number(sel.dataset.impReplace);
+          const ing = p.recipe.ingredients[i];
+          const hint = p.ingredients_hints[i];
+          if (!ing || !hint) return;
+
+          const val = sel.value;
+          if (val.startsWith('pantry:')) {
+            const itemId = val.slice('pantry:'.length);
+            const item = data.pantry.find((x) => x.id === itemId);
+            if (item) {
+              const adapted = adaptQtyUnitForTargetFamily(
+                ing.quantity,
+                ing.unit,
+                ing.note,
+                UNIT_META[item.package_unit].family
+              );
+              ing.source = { kind: 'pantry', item_id: item.id };
+              ing.quantity = adapted.quantity;
+              ing.unit = adapted.unit;
+              ing.note = adapted.note;
+              hint.ingredient = ing;
+              hint.matched_pantry_name = item.name;
+              hint.needs_price = item.package_price <= 0;
+            }
+          } else if (val.startsWith('sub:')) {
+            const subId = val.slice('sub:'.length);
+            const sub = data.recipes.find((x) => x.id === subId);
+            if (sub) {
+              const adapted = adaptQtyUnitForTargetFamily(
+                ing.quantity,
+                ing.unit,
+                ing.note,
+                UNIT_META[sub.yield_unit].family
+              );
+              ing.source = { kind: 'sub_recipe', recipe_id: sub.id };
+              ing.quantity = adapted.quantity;
+              ing.unit = adapted.unit;
+              ing.note = adapted.note;
+              hint.ingredient = ing;
+              hint.matched_pantry_name = sub.name;
+              hint.needs_price = false;
+            }
+          } else {
+            const fam = UNIT_META[ing.unit].family;
+            const origName = originalNames.get(ing.id) || hint.raw_line;
+            ing.source = {
+              kind: 'custom',
+              name: origName,
+              package_size: 1,
+              package_unit: fam === 'mass' ? 'kilogram' : fam === 'volume' ? 'liter' : 'unit',
+              package_price: 0
+            };
+            hint.ingredient = ing;
+            hint.matched_pantry_name = null;
+            hint.needs_price = true;
+          }
+
+          render(root, close);
+        });
+      });
+
+      // Move misclassified line to steps
+      root.querySelectorAll<HTMLButtonElement>('[data-imp-to-step]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          hapticTap();
+          syncDomEditsIntoPreview(root, p);
+          const i = Number(btn.dataset.impToStep);
+          const hint = p.ingredients_hints[i];
+          if (!hint) return;
+          const text = hint.raw_line.trim();
+          if (text) {
+            const tM = text.match(/(\d{3})\s*°/);
+            const mM = text.match(/(\d{1,3})\s*min/i);
+            p.recipe.steps.push({
+              id: uid('st'),
+              text,
+              minutes: mM ? Number(mM[1]) : null,
+              temperature_c: tM ? Number(tM[1]) : null
+            });
+          }
+          p.recipe.ingredients.splice(i, 1);
+          p.ingredients_hints.splice(i, 1);
+          onToast('Movido a los pasos de preparación');
+          render(root, close);
+        });
+      });
+
+      // Remove line
+      root.querySelectorAll<HTMLButtonElement>('[data-imp-remove]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          hapticTap();
+          syncDomEditsIntoPreview(root, p);
+          const i = Number(btn.dataset.impRemove);
+          p.recipe.ingredients.splice(i, 1);
+          p.ingredients_hints.splice(i, 1);
+          render(root, close);
+        });
+      });
+
       root.querySelector('#imp-confirm')?.addEventListener('click', () => {
+        syncDomEditsIntoPreview(root, p);
         const finalRecipe: Recipe = structuredClone(p.recipe);
-        finalRecipe.name = root.querySelector<HTMLInputElement>('#imp-title')?.value.trim() || finalRecipe.name;
-        finalRecipe.yield_amount = Math.max(0.1, Number(root.querySelector<HTMLInputElement>('#imp-yamt')?.value) || finalRecipe.yield_amount);
-        finalRecipe.yield_label = root.querySelector<HTMLInputElement>('#imp-ylabel')?.value.trim() || 'porciones';
         finalRecipe.created_at = todayIso();
         finalRecipe.updated_at = todayIso();
-
-        root.querySelectorAll<HTMLInputElement>('[data-imp-price]').forEach((el) => {
-          const i = Number(el.dataset.impPrice);
-          const ing = finalRecipe.ingredients[i];
-          if (ing && ing.source.kind === 'custom') {
-            ing.source.package_price = Math.max(0, Number(el.value) || 0);
-          }
-        });
-        root.querySelectorAll<HTMLInputElement>('[data-imp-size]').forEach((el) => {
-          const i = Number(el.dataset.impSize);
-          const ing = finalRecipe.ingredients[i];
-          if (ing && ing.source.kind === 'custom') {
-            ing.source.package_size = Math.max(0.01, Number(el.value) || ing.source.package_size);
-          }
-        });
 
         hapticTap();
         onImported(finalRecipe);
@@ -221,25 +510,37 @@ export function openImportRecipeSheet(
     });
 
     root.querySelector('#imp-paste-clip')?.addEventListener('click', async () => {
+      hapticTap();
       try {
-        const clip = await navigator.clipboard.readText();
-        if (clip) {
+        const clip = await api.readClipboardText();
+        if (clip && clip.trim()) {
           textVal = clip;
+          errorMsg = '';
           render(root, close);
+          onToast('📋 Receta pegada del portapapeles');
+        } else {
+          onToast('El portapapeles está vacío');
         }
       } catch {
+        root.querySelector<HTMLTextAreaElement>('#imp-raw-text')?.focus();
         onToast('Mantené apretado en el cuadro y tocá Pegar');
       }
     });
 
     root.querySelector('#imp-paste-url')?.addEventListener('click', async () => {
+      hapticTap();
       try {
-        const clip = await navigator.clipboard.readText();
-        if (clip) {
-          urlVal = clip;
+        const clip = await api.readClipboardText();
+        if (clip && clip.trim()) {
+          urlVal = clip.trim();
+          errorMsg = '';
           render(root, close);
+          onToast('📋 Enlace pegado');
+        } else {
+          onToast('El portapapeles está vacío');
         }
       } catch {
+        root.querySelector<HTMLInputElement>('#imp-raw-url')?.focus();
         onToast('Mantené apretado en el cuadro y tocá Pegar');
       }
     });
@@ -255,10 +556,19 @@ export function openImportRecipeSheet(
       loading = true;
       render(root, close);
       try {
-        preview =
+        const parsed =
           mode === 'text'
             ? await api.importRecipeText(textVal, data)
             : await api.importRecipeUrl(urlVal);
+        originalNames.clear();
+        parsed.ingredients_hints.forEach((h, i) => {
+          const ing = parsed.recipe.ingredients[i];
+          if (!ing) return;
+          const fallbackName =
+            ing.source.kind === 'custom' ? ing.source.name : h.raw_line;
+          originalNames.set(ing.id, fallbackName);
+        });
+        preview = parsed;
       } catch (err) {
         errorMsg = String(err instanceof Error ? err.message : err);
       } finally {

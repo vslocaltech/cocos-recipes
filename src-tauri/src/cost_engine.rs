@@ -395,15 +395,21 @@ mod tests {
             default_pricing_mode: PricingMode::Multiplier,
             default_pricing_value: 2.5,
             round_to: 0.0,
+            theme_id: "pastel".to_string(),
+            brand_name: "coco´s recipes".to_string(),
+            brand_subtitle: "tus recetas y costos ♡".to_string(),
         }
     }
 
     fn make_data(pantry: Vec<PantryItem>, recipes: Vec<Recipe>) -> AppData {
         AppData {
-            schema_version: 1,
+            schema_version: 2,
             settings: base_settings(),
             pantry,
             recipes,
+            orders: vec![],
+            shopping_checked: vec![],
+            manual_shopping: vec![],
         }
     }
 

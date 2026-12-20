@@ -4,6 +4,7 @@ import {
   type Unit,
   PANTRY_CATEGORIES,
   UNIT_OPTIONS,
+  daysSinceIso,
   escapeHtml,
   formatCurrency,
   formatQuantity,
@@ -18,9 +19,12 @@ export interface PantryContext {
   data: AppData;
   search: string;
   category: string;
+  quickEditMode: boolean;
   onSearch: (q: string) => void;
   onCategory: (cat: string) => void;
+  onToggleQuickEdit: (enabled: boolean) => void;
   onSaveItem: (item: PantryItem, affectedCount: number) => void;
+  onSaveBatchPrices: (updatedItems: PantryItem[]) => Promise<void>;
   onDeleteItem: (id: string) => void;
   onShowSheet: (html: string, bind: (root: HTMLElement, close: () => void) => void) => void;
 }
@@ -34,7 +38,7 @@ function usageCount(data: AppData, itemId: string): number {
 }
 
 export function renderPantryView(ctx: PantryContext): string {
-  const { data, search, category } = ctx;
+  const { data, search, category, quickEditMode } = ctx;
   const sym = data.settings.currency_symbol || '$';
   const cats = ['Todos', ...PANTRY_CATEGORIES];
   const q = search.trim().toLowerCase();
@@ -45,6 +49,10 @@ export function renderPantryView(ctx: PantryContext): string {
     return true;
   });
 
+  const staleCount = data.pantry.filter(
+    (item) => item.package_price > 0 && daysSinceIso(item.updated_at) >= 30
+  ).length;
+
   const pills = cats
     .map(
       (c) =>
@@ -54,45 +62,103 @@ export function renderPantryView(ctx: PantryContext): string {
 
   const rows =
     items.length === 0
-      ? `<div class="empty-state">No hay ingredientes acá. Tocá <strong>+ Nuevo precio</strong> para sumar uno.</div>`
-      : items
-          .map((item) => {
-            const uses = usageCount(data, item.id);
-            const uCost = pantryUnitCost(item);
-            return `
-              <button type="button" class="list-row" data-edit-p="${escapeHtml(item.id)}">
-                <div class="row-main">
-                  <div class="row-title">${escapeHtml(item.name)}</div>
-                  <div class="row-sub tabular">
-                    ${formatQuantity(item.package_size)} ${unitLabel(item.package_unit)} · ${formatUnitPrice(uCost, item.package_unit, sym)}${
-                      uses > 0 ? ` · en ${uses} receta${uses === 1 ? '' : 's'}` : ''
-                    }
+      ? `<div class="empty-state">No hay ingredientes acá. Tocá <strong>+ Nuevo</strong> para sumar uno.</div>`
+      : quickEditMode
+        ? items
+            .map(
+              (item) => `
+                <div class="list-row" style="min-height:54px;gap:8px;">
+                  <div class="row-main">
+                    <div class="row-title" style="font-size:14.5px;">${escapeHtml(item.name)}</div>
+                    <div class="row-sub tabular">${formatQuantity(item.package_size)} ${unitLabel(item.package_unit)}</div>
+                  </div>
+                  <div class="quick-price-input-wrap">
+                    <span class="quick-price-sym">${escapeHtml(sym)}</span>
+                    <input
+                      class="input tabular quick-price-input"
+                      type="number"
+                      min="0"
+                      step="any"
+                      data-qe-id="${escapeHtml(item.id)}"
+                      data-qe-orig="${item.package_price}"
+                      value="${item.package_price || ''}"
+                      placeholder="0"
+                    />
                   </div>
                 </div>
-                <div class="row-right">
-                  <span class="price-chip tabular ${item.package_price <= 0 ? 'missing' : ''}">
-                    ${item.package_price <= 0 ? 'Poner precio' : `${formatCurrency(item.package_price, sym)} ✎`}
-                  </span>
-                </div>
-              </button>
-            `;
-          })
-          .join('');
+              `
+            )
+            .join('')
+        : items
+            .map((item) => {
+              const uses = usageCount(data, item.id);
+              const uCost = pantryUnitCost(item);
+              const ageDays = item.package_price > 0 ? daysSinceIso(item.updated_at) : 0;
+              const staleBadge =
+                ageDays >= 30
+                  ? `<span class="tag-pill tag-gold" style="font-size:10.5px;">hace ${ageDays}d</span>`
+                  : '';
+              return `
+                <button type="button" class="list-row" data-edit-p="${escapeHtml(item.id)}">
+                  <div class="row-main">
+                    <div class="row-title">${escapeHtml(item.name)} ${staleBadge}</div>
+                    <div class="row-sub tabular">
+                      ${formatQuantity(item.package_size)} ${unitLabel(item.package_unit)} · ${formatUnitPrice(uCost, item.package_unit, sym)}${
+                        uses > 0 ? ` · en ${uses} receta${uses === 1 ? '' : 's'}` : ''
+                      }
+                    </div>
+                  </div>
+                  <div class="row-right">
+                    <span class="price-chip tabular ${item.package_price <= 0 ? 'missing' : ''}">
+                      ${item.package_price <= 0 ? 'Poner precio' : `${formatCurrency(item.package_price, sym)} ✎`}
+                    </span>
+                  </div>
+                </button>
+              `;
+            })
+            .join('');
 
   return `
-    <section style="display:flex;flex-direction:column;gap:10px;">
+    <section style="display:flex;flex-direction:column;gap:8px;">
       <div class="section-head" style="margin-bottom:0;">
         <div>
           <h2 class="section-title">Mis Precios</h2>
-          <p class="helper-text">Si sube algo en el súper, cambialo acá y se actualizan todas tus recetas.</p>
+          <p class="helper-text">${
+            quickEditMode
+              ? 'Cambiá varios precios directo en la lista y guardá todo junto.'
+              : 'Al cambiar un precio acá, se actualizan tus recetas solas.'
+          }</p>
         </div>
-        <button type="button" class="btn btn-pink btn-sm" id="pan-new-btn">+ Nuevo</button>
+        ${
+          quickEditMode
+            ? `<button type="button" class="btn btn-soft btn-sm" id="pan-qe-cancel">Cancelar</button>`
+            : `<div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-gold btn-sm" id="pan-qe-start" title="Editar varios precios a la vez">⚡ Rápido</button>
+                <button type="button" class="btn btn-pink btn-sm" id="pan-new-btn">+ Nuevo</button>
+              </div>`
+        }
       </div>
-      <input type="search" class="input" id="pan-search" placeholder="🔍 Buscar harina, manteca, huevos..." value="${escapeHtml(search)}" />
+
+      ${
+        !quickEditMode && staleCount > 0
+          ? `<button type="button" class="stale-alert-banner" id="pan-stale-cta">
+              <span>⚠ ${staleCount} ${staleCount === 1 ? 'precio tiene' : 'precios tienen'} más de 30 días sin actualizar</span>
+              <strong style="white-space:nowrap;">Actualizar ›</strong>
+            </button>`
+          : ''
+      }
+
+      ${
+        quickEditMode
+          ? `<button type="button" class="btn btn-pink" id="pan-qe-save" style="width:100%;">✓ Guardar precios actualizados</button>`
+          : ''
+      }
+
+      <input type="search" class="input" id="pan-search" placeholder="🔍 Buscar harina, manteca, cajas..." value="${escapeHtml(search)}" />
       <div class="pill-row">${pills}</div>
     </section>
 
-    <section class="surface">
+    <section class="surface" style="padding:4px 13px;">
       <div class="clean-list">${rows}</div>
     </section>
   `;
@@ -108,6 +174,39 @@ export function bindPantryEvents(container: HTMLElement, ctx: PantryContext): vo
       hapticTap();
       ctx.onCategory(b.dataset.pc!);
     });
+  });
+
+  container.querySelector('#pan-qe-start')?.addEventListener('click', () => {
+    hapticTap();
+    ctx.onToggleQuickEdit(true);
+  });
+
+  container.querySelector('#pan-stale-cta')?.addEventListener('click', () => {
+    hapticTap();
+    ctx.onToggleQuickEdit(true);
+  });
+
+  container.querySelector('#pan-qe-cancel')?.addEventListener('click', () => {
+    hapticTap();
+    ctx.onToggleQuickEdit(false);
+  });
+
+  container.querySelector('#pan-qe-save')?.addEventListener('click', async () => {
+    hapticTap();
+    const today = todayIso();
+    const changed: PantryItem[] = [];
+    container.querySelectorAll<HTMLInputElement>('[data-qe-id]').forEach((inp) => {
+      const id = inp.dataset.qeId!;
+      const orig = Number(inp.dataset.qeOrig) || 0;
+      const nextVal = Math.max(0, Number(inp.value) || 0);
+      if (Math.abs(nextVal - orig) > 0.0001) {
+        const item = ctx.data.pantry.find((p) => p.id === id);
+        if (item) {
+          changed.push({ ...item, package_price: nextVal, updated_at: today });
+        }
+      }
+    });
+    await ctx.onSaveBatchPrices(changed);
   });
 
   container.querySelector('#pan-new-btn')?.addEventListener('click', () => {
@@ -173,8 +272,8 @@ function openPantrySheet(ctx: PantryContext, item: PantryItem, sym: string): voi
     `,
     (root, close) => {
       root.querySelector('#ps-del')?.addEventListener('click', () => {
-        ctx.onDeleteItem(item.id);
         close();
+        ctx.onDeleteItem(item.id);
       });
       root.querySelector('#ps-save')?.addEventListener('click', () => {
         const name = root.querySelector<HTMLInputElement>('#ps-name')?.value.trim() ?? '';

@@ -89,6 +89,84 @@ export interface AppSettings {
   default_pricing_mode: PricingMode;
   default_pricing_value: number;
   round_to: number;
+  theme_id: string;
+  brand_name: string;
+  brand_subtitle: string;
+}
+
+export type OrderStatus = 'pending' | 'deposit_paid' | 'baking' | 'delivered' | 'cancelled';
+
+export interface OrderItem {
+  id: string;
+  recipe_id: string;
+  recipe_name: string;
+  scale_factor: number;
+  portions_label: string;
+  estimated_cost: number;
+  suggested_price: number;
+}
+
+export interface OrderPackagingItem {
+  id: string;
+  name: string;
+  pantry_item_id: string | null;
+  unit_cost: number;
+  quantity: number;
+}
+
+export interface Order {
+  id: string;
+  customer_name: string;
+  delivery_date: string;
+  delivery_time: string;
+  status: OrderStatus;
+  items: OrderItem[];
+  packaging: OrderPackagingItem[];
+  agreed_price: number;
+  deposit_amount: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ShoppingListItem {
+  key: string;
+  name: string;
+  category: string;
+  total_quantity: number;
+  unit: Unit;
+  display_quantity: string;
+  package_hint: string | null;
+  estimated_cost: number;
+  estimated_purchase_cost: number;
+  checked: boolean;
+  sources: string[];
+}
+
+export interface ShoppingListSummary {
+  items: ShoppingListItem[];
+  total_recipe_cost: number;
+  total_purchase_cost: number;
+  orders_count: number;
+}
+
+export interface MonthlyOrdersSummary {
+  month_key: string;
+  total_orders: number;
+  delivered_count: number;
+  active_count: number;
+  total_agreed: number;
+  total_collected: number;
+  total_pending_balance: number;
+  total_estimated_cost: number;
+  estimated_net_profit: number;
+}
+
+export interface ManualShoppingItem {
+  id: string;
+  name: string;
+  note: string;
+  checked: boolean;
 }
 
 export interface AppData {
@@ -96,6 +174,9 @@ export interface AppData {
   settings: AppSettings;
   pantry: PantryItem[];
   recipes: Recipe[];
+  orders: Order[];
+  shopping_checked: string[];
+  manual_shopping: ManualShoppingItem[];
 }
 
 export interface IngredientCostLine {
@@ -256,6 +337,15 @@ export function todayIso(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export function daysSinceIso(dateIso: string): number {
+  if (!dateIso || !/^\d{4}-\d{2}-\d{2}/.test(dateIso)) return 0;
+  const [y, m, d] = dateIso.slice(0, 10).split('-').map(Number);
+  const then = new Date(y, (m || 1) - 1, d || 1).getTime();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.max(0, Math.floor((today - then) / (24 * 60 * 60 * 1000)));
 }
 
 export function uid(prefix = 'id'): string {

@@ -3,7 +3,11 @@ use uuid::Uuid;
 
 use crate::cost_engine::calculate_recipe_breakdown;
 use crate::importer::{import_recipe_from_url, parse_recipe_text, ImportedRecipePreview};
-use crate::models::{AppData, AppSettings, PantryItem, Recipe, RecipeCostBreakdown};
+use crate::models::{
+    AppData, AppSettings, ManualShoppingItem, MonthlyOrdersSummary, Order, OrderStatus, PantryItem,
+    Recipe, RecipeCostBreakdown, ShoppingListSummary,
+};
+use crate::orders_engine::{build_shopping_list, summarize_orders_for_month};
 use crate::storage::{default_seed_data, parse_and_validate_backup, save_atomic, AppState};
 
 #[tauri::command]
@@ -151,4 +155,162 @@ pub fn import_recipe_url(
 ) -> Result<ImportedRecipePreview, String> {
     let data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?.clone();
     import_recipe_from_url(&url, &data)
+}
+
+#[tauri::command]
+pub fn upsert_order(state: State<'_, AppState>, mut order: Order) -> Result<AppData, String> {
+    if order.customer_name.trim().is_empty() {
+        return Err("Indicá el nombre del cliente.".into());
+    }
+    if order.delivery_date.trim().is_empty() {
+        return Err("Elegí la fecha de entrega.".into());
+    }
+    if order.id.trim().is_empty() {
+        order.id = Uuid::new_v4().to_string();
+    }
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    if let Some(existing) = data.orders.iter_mut().find(|o| o.id == order.id) {
+        *existing = order;
+    } else {
+        data.orders.push(order);
+    }
+    data.orders.sort_by(|a, b| {
+        a.delivery_date
+            .cmp(&b.delivery_date)
+            .then_with(|| a.delivery_time.cmp(&b.delivery_time))
+    });
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn delete_order(state: State<'_, AppState>, id: String) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    data.orders.retain(|o| o.id != id);
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn update_order_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: OrderStatus,
+) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    let Some(order) = data.orders.iter_mut().find(|o| o.id == id) else {
+        return Err("Pedido no encontrado.".into());
+    };
+    order.status = status;
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn generate_shopping_list(
+    state: State<'_, AppState>,
+    order_ids: Vec<String>,
+) -> Result<ShoppingListSummary, String> {
+    let data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    Ok(build_shopping_list(&order_ids, &data))
+}
+
+#[tauri::command]
+pub fn get_monthly_orders_summary(
+    state: State<'_, AppState>,
+    month_key: String,
+) -> Result<MonthlyOrdersSummary, String> {
+    let data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    Ok(summarize_orders_for_month(&month_key, &data))
+}
+
+#[tauri::command]
+pub fn toggle_shopping_item(state: State<'_, AppState>, key: String) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    if let Some(pos) = data.shopping_checked.iter().position(|k| k == &key) {
+        data.shopping_checked.remove(pos);
+    } else {
+        data.shopping_checked.push(key);
+    }
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn clear_shopping_checks(state: State<'_, AppState>) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    data.shopping_checked.clear();
+    for item in &mut data.manual_shopping {
+        item.checked = false;
+    }
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn upsert_pantry_items_batch(
+    state: State<'_, AppState>,
+    items: Vec<PantryItem>,
+) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    for mut item in items {
+        if item.name.trim().is_empty() {
+            continue;
+        }
+        if item.id.trim().is_empty() {
+            item.id = Uuid::new_v4().to_string();
+        }
+        if let Some(existing) = data.pantry.iter_mut().find(|p| p.id == item.id) {
+            *existing = item;
+        } else {
+            data.pantry.push(item);
+        }
+    }
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn add_manual_shopping_item(
+    state: State<'_, AppState>,
+    name: String,
+    note: Option<String>,
+) -> Result<AppData, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Escribí qué querés agregar a la lista.".into());
+    }
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    data.manual_shopping.push(ManualShoppingItem {
+        id: Uuid::new_v4().to_string(),
+        name: trimmed.to_string(),
+        note: note.unwrap_or_default().trim().to_string(),
+        checked: false,
+    });
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn toggle_manual_shopping_item(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    if let Some(item) = data.manual_shopping.iter_mut().find(|x| x.id == id) {
+        item.checked = !item.checked;
+    }
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
+}
+
+#[tauri::command]
+pub fn delete_manual_shopping_item(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppData, String> {
+    let mut data = state.data.lock().map_err(|_| "Estado bloqueado.".to_string())?;
+    data.manual_shopping.retain(|x| x.id != id);
+    save_atomic(&state.file_path, &data)?;
+    Ok(data.clone())
 }
