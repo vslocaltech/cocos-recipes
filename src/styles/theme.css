@@ -1,0 +1,104 @@
+/* ==========================================================================
+   coco´s recipes — Design Tokens (estética Coco's Bakery · alta legibilidad)
+   Cumple contraste >= 4.5:1 (Android Accessibility) y objetivos táctiles 48px.
+   ========================================================================== */
+
+:root {
+  --cream-base: #FFF9F5;
+  --cream-card: #FFFFFF;
+  --cream-tint: #FFF3EC;
+  --cream-soft: #FDEAE0;
+
+  --pink-pastel: #FCE8EB;
+  --pink-blush: #F7C6D0;
+  --pink-accent: #E88299;
+  --pink-deep: #B83D5E;
+
+  --gold-shimmer: #FDF4D8;
+  --gold-accent: #D4AF37;
+  --gold-dark: #7D5B0F;
+
+  --mint-soft: #E3F5F0;
+  --mint-accent: #87C7B5;
+  --mint-deep: #1E6353;
+
+  --choco-rich: #3D2319;
+  --choco-soft: #593B2F;
+  --choco-light: #6E4E42;
+  --choco-border: rgba(61, 35, 25, 0.1);
+
+  --danger-bg: #FEECEB;
+  --danger-text: #B71C1C;
+  --danger-border: #F8BBD0;
+
+  --font-serif: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Nunito Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  --shadow-xs: 0 2px 8px rgba(61, 35, 25, 0.04);
+  --shadow-sm: 0 4px 14px rgba(61, 35, 25, 0.06);
+  --shadow-md: 0 10px 26px -6px rgba(61, 35, 25, 0.1), 0 4px 10px -2px rgba(232, 130, 153, 0.12);
+  --shadow-lg: 0 18px 36px -6px rgba(184, 61, 94, 0.18), 0 8px 16px -4px rgba(61, 35, 25, 0.08);
+
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --radius-full: 9999px;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --nav-height: 74px;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--cream-base);
+  color: var(--choco-rich);
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  line-height: 1.5;
+  overflow-x: clip;
+  background-image:
+    radial-gradient(circle at 12% 8%, rgba(247, 198, 208, 0.28) 0%, transparent 44%),
+    radial-gradient(circle at 90% 82%, rgba(227, 245, 240, 0.3) 0%, transparent 46%);
+  background-attachment: fixed;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-serif);
+  color: var(--choco-rich);
+  margin: 0;
+  font-weight: 600;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
